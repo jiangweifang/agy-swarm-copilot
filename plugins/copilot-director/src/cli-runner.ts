@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { forgetSession, listModels, listSessions, runTurn } from "./engine.js";
 
 const DEFAULT_MODEL = process.env.COPILOT_MODEL || "gpt-6.3-astra";
-const DEFAULT_EFFORT = "medium";
+const DEFAULT_EFFORT = process.env.COPILOT_EFFORT || "medium";
 const VALID_EFFORTS = new Set(["none", "minimal", "low", "medium", "high", "xhigh", "max"]);
 const DEFAULT_TIMEOUT_MS = 600_000;
 const MAX_TIMEOUT_MS = 1_800_000;
@@ -40,7 +40,7 @@ Options:
   --prompt-file <path>     Read prompt text from UTF-8 file (recommended on Windows)
   --stdin                  Read prompt text from stdin
   --model <name>           Copilot model [default: COPILOT_MODEL or "gpt-6.3-astra"]
-  --effort <level>         Reasoning effort: none|minimal|low|medium|high|xhigh|max [default: "medium"]
+  --effort <level>         Reasoning effort: none|minimal|low|medium|high|xhigh|max [default: COPILOT_EFFORT or "medium"]
   --allow-tool <tool>      Grant tool permission (repeatable; omit for read-only)
   --deny-tool <tool>       Deny tool permission (repeatable)
   --allow-path <path>      Restrict write operations to path(s) (repeatable)
