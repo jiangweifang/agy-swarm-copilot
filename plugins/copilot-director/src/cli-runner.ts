@@ -63,33 +63,14 @@ function readConfigFile(filePath: string): Partial<DirectorConfig> {
 export function loadConfig(options?: {
   pluginConfigPath?: string;
   userConfigPath?: string;
-  env?: NodeJS.ProcessEnv;
 }): DirectorConfig {
   const pluginCfg = readConfigFile(options?.pluginConfigPath ?? DEFAULT_PLUGIN_CONFIG_PATH);
   const userCfg = readConfigFile(options?.userConfigPath ?? DEFAULT_USER_CONFIG_PATH);
-  const env = options?.env ?? process.env;
-
-  const envModel = env.COPILOT_MODEL?.trim();
-  const envEffortRaw = env.COPILOT_EFFORT?.trim().toLowerCase();
-  if (envEffortRaw && !VALID_EFFORTS.has(envEffortRaw)) {
-    throw new Error(
-      `Invalid COPILOT_EFFORT "${envEffortRaw}". Expected one of: ${[...VALID_EFFORTS].join(", ")}`,
-    );
-  }
-  const envTimeoutRaw = env.COPILOT_TIMEOUT_MS?.trim();
-  let envTimeout: number | undefined;
-  if (envTimeoutRaw) {
-    const parsed = Number.parseInt(envTimeoutRaw, 10);
-    if (!Number.isFinite(parsed) || parsed < 1000) {
-      throw new Error("COPILOT_TIMEOUT_MS must be >= 1000");
-    }
-    envTimeout = Math.min(parsed, MAX_TIMEOUT_MS);
-  }
 
   return {
-    model: envModel || userCfg.model || pluginCfg.model || FALLBACK_MODEL,
-    effort: envEffortRaw || userCfg.effort || pluginCfg.effort || FALLBACK_EFFORT,
-    timeoutMs: envTimeout ?? userCfg.timeoutMs ?? pluginCfg.timeoutMs ?? FALLBACK_TIMEOUT_MS,
+    model: userCfg.model || pluginCfg.model || FALLBACK_MODEL,
+    effort: userCfg.effort || pluginCfg.effort || FALLBACK_EFFORT,
+    timeoutMs: userCfg.timeoutMs ?? pluginCfg.timeoutMs ?? FALLBACK_TIMEOUT_MS,
   };
 }
 
