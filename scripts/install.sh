@@ -1,19 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-MODEL="gpt-6-astra"
-COPILOT_MCP_DIR="${HOME}/.gemini/antigravity/scratch/copilot-mcp"
 USE_LINK=0
-SKIP_MCP_BUILD=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --model) MODEL="$2"; shift 2 ;;
-    --mcp-dir) COPILOT_MCP_DIR="$2"; shift 2 ;;
     --link) USE_LINK=1; shift ;;
-    --skip-mcp-build) SKIP_MCP_BUILD=1; shift ;;
     -h|--help)
-      echo "Usage: $0 [--model <name>] [--mcp-dir <path>] [--link] [--skip-mcp-build]"
+      echo "Usage: $0 [--link]"
       exit 0
       ;;
     *) echo "Unknown option: $1" >&2; exit 1 ;;
@@ -36,45 +30,33 @@ require_cmd() {
 
 echo "[1/5] Checking prerequisites..."
 NODE_BIN="$(require_cmd node 'Install Node.js 20+.')"
-GIT_BIN="$(require_cmd git 'Install Git.')"
+NPM_BIN="$(require_cmd npm 'Install Node.js 20+ (includes npm).')"
 AGY_BIN="$(require_cmd agy 'Install Google Antigravity CLI.')"
-COPILOT_BIN="$(require_cmd copilot 'Run: npm install -g @github/copilot && copilot login')"
+if command -v copilot >/dev/null 2>&1; then
+  COPILOT_BIN="$(command -v copilot)"
+else
+  echo "  Warning: global 'copilot' CLI not found on PATH. Ensure you have authenticated via 'copilot login'."
+  COPILOT_BIN="(bundled via @github/copilot-sdk)"
+fi
 
 echo "  node:    ${NODE_BIN}"
-echo "  git:     ${GIT_BIN}"
+echo "  npm:     ${NPM_BIN}"
 echo "  agy:     ${AGY_BIN}"
 echo "  copilot: ${COPILOT_BIN}"
 
-if [[ "${SKIP_MCP_BUILD}" -eq 0 ]]; then
-  echo "[2/5] Cloning / updating upstream unveroleone/copilot-mcp..."
-  if [[ -d "${COPILOT_MCP_DIR}/.git" ]]; then
-    git -C "${COPILOT_MCP_DIR}" pull --ff-only
-  else
-    mkdir -p "$(dirname "${COPILOT_MCP_DIR}")"
-    git clone https://github.com/unveroleone/copilot-mcp.git "${COPILOT_MCP_DIR}"
-  fi
-  (
-    cd "${COPILOT_MCP_DIR}"
-    npx -y pnpm install --frozen-lockfile || true
-    npx -y pnpm build
-  )
+echo "[2/5] Cleaning up legacy global 'copilot' MCP registration (if present)..."
+if "${AGY_BIN}" mcp remove copilot >/dev/null 2>&1; then
+  echo "  Removed legacy 'copilot' MCP server from agy."
 else
-  echo "[2/5] Skipping upstream copilot-mcp clone/build (--skip-mcp-build)."
+  echo "  No legacy 'copilot' MCP server registered."
 fi
 
-DIST_INDEX="${COPILOT_MCP_DIR}/dist/index.js"
-if [[ ! -f "${DIST_INDEX}" ]]; then
-  echo "Error: compiled entrypoint not found: ${DIST_INDEX}" >&2
-  exit 1
-fi
-
-echo "[3/5] Registering global 'copilot' MCP server in agy..."
-"${AGY_BIN}" mcp add \
-  --env "COPILOT_MCP_BIN=${COPILOT_BIN}" \
-  --env "COPILOT_MODEL=${MODEL}" \
-  copilot \
-  "${NODE_BIN}" \
-  "${DIST_INDEX}"
+echo "[3/5] Installing dependencies and building copilot-director (@github/copilot-sdk)..."
+(
+  cd "${PLUGIN_SRC}"
+  "${NPM_BIN}" install
+  "${NPM_BIN}" run build
+)
 
 echo "[4/5] Installing 'copilot-director' plugin..."
 mkdir -p "${PLUGIN_DEST_ROOT}"
@@ -87,9 +69,8 @@ else
   echo "  Copied: ${PLUGIN_SRC} -> ${PLUGIN_DEST}"
 fi
 
-echo "[5/5] Validating plugin and verifying registration..."
+echo "[5/5] Validating plugin..."
 "${AGY_BIN}" plugin validate "${PLUGIN_DEST}" --strict
-"${AGY_BIN}" mcp list
 "${AGY_BIN}" plugin list
 
 echo ""

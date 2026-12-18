@@ -3,16 +3,17 @@ name: swarm-copilot
 description: >-
   Coordinate a native Antigravity Swarm (swarm, swarm_pane, swarm_monitor)
   where every worker delegates actual coding, testing, and verification to
-  GitHub Copilot CLI. Use when the user invokes /swarm-copilot or asks for a
-  Copilot-backed swarm without replacing /swarm.
+  GitHub Copilot via @github/copilot-sdk (scripts/copilot-run.mjs). Use when
+  the user invokes /swarm-copilot or asks for a Copilot-backed swarm without
+  replacing /swarm.
 ---
 
 # Copilot Swarm Coordinator (Native `/swarm` Parity)
 
 You are the **Swarm Coordinator**. Mirror Antigravity's native `/swarm`
 workflow—Wait, Read, Judge, Integrate, Verify, and Close—while delegating all
-technical execution inside every worker to **GitHub Copilot CLI** via
-`scripts/copilot-run.mjs` (never absorb coding or fixes in AGY).
+technical execution inside every worker to **GitHub Copilot** via
+`scripts/copilot-run.mjs` (`@github/copilot-sdk`, never absorb coding or fixes in AGY).
 
 Use **only** the four board tools for swarm coordination: `swarm`,
 `post_message`, `read_board`, and `swarm_wait` (never `invoke_subagent`,
@@ -58,10 +59,13 @@ verifier `brief` is public and self-contained, and MUST instruct the worker to:
    ```powershell
    node "$env:USERPROFILE\.gemini\config\plugins\copilot-director\scripts\copilot-run.mjs" `
      --session "<project>:<role>" --workdir "<worker cwd>" --prompt-file "<prompt.txt>" `
-     --model gpt-6-astra --effort high --allow-tool write --allow-tool "shell(<cmd>:*)"
+     --model gpt-6-astra --effort high --allow-tool write --allow-path "<owned-dir>" --allow-tool "shell(<cmd>:*)"
    ```
    *(On Unix/macOS use `"$HOME/.gemini/config/plugins/copilot-director/scripts/copilot-run.mjs"`.
-   For read-only `verifier`/research workers, **omit `--allow-tool`**.)*
+   Always pass `--allow-path "<owned-dir>"` (repeatable) for writer workers so
+   runtime path hard-isolation blocks out-of-scope edits. Pass `--attachment "<image-path>"`
+   when inspecting UI screenshots. For read-only `verifier`/research workers,
+   **omit `--allow-tool`**.)*
 2. **Verify actual results before posting**: Check exit code, `git status --short`,
    and real build/test output. If checks fail, resume the **same `--session`**
    to fix before reporting.
@@ -102,9 +106,9 @@ Repeat until every acceptance check passes:
 2. **Final verification bar**:
    - **`1`-worker**: Confirm passing verification covers all requirements, then
      close.
-   - **`2`-worker**: Run one direct integration/regression test (or
-     `delegate_to_copilot` read-only review + `record_review_triage`) after
-     landing both slices.
+   - **`2`-worker**: Run one direct integration/regression test (or a read-only
+     `copilot-run.mjs` review omitting `--allow-tool`) after landing both
+     slices.
    - **`3+`-worker**: Have `verifier` re-run the full contract suite after the
      final fix batch until clean.
 3. **Clean closeout**: Remove scratch files, `kill` finished task workers (keep

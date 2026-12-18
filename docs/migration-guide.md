@@ -1,6 +1,6 @@
-# 跨电脑迁移与排错手册
+# 跨电脑迁移与排错手册（v2 零 MCP 版）
 
-本手册说明如何将 `agy-copilot-patch` 迁移到其他电脑，以及日常维护和常见故障排查。
+本手册说明如何将 `agy-copilot-patch`（`copilot-director` v2.0.0）迁移到其他电脑，以及从 v1（`unveroleone/copilot-mcp`）升级后的日常维护与常见故障排查。
 
 ---
 
@@ -8,50 +8,36 @@
 
 ```text
 Antigravity 桌面端 / IDE / VS Code / agy CLI
-   ├─ 插件层：~/.gemini/config/plugins/copilot-director/ (5 skills, 1 agent, 1 rule)
-   └─(MCP stdio)─▶ 上游 unveroleone/copilot-mcp (dist/index.js)
-                       └─(spawn 子进程)─▶ 本机 GitHub Copilot CLI (copilot)
-                                              └─▶ COPILOT_MODEL (默认 gpt-6-astra)
+   └─ 插件层：~/.gemini/config/plugins/copilot-director/ (2 skills, 1 rule, 0 MCP)
+       ├─ /copilot        ─▶ scripts/copilot-run.mjs ─▶ dist/cli-runner.js
+       └─ /swarm-copilot  ─▶ 原生 Swarm Worker ─────────▶ scripts/copilot-run.mjs
+                                                            └─▶ @github/copilot-sdk@1.x
+                                                                    └─▶ 内置官方 Copilot CLI 运行时
 ```
 
 ---
 
 ## 二、手动安装步骤（如不使用一键脚本）
 
-### 1. 克隆并编译上游 `unveroleone/copilot-mcp`
+### 1. 清理旧版全局 `copilot` MCP（若从 v1 升级）
 ```powershell
-$dest = "$env:USERPROFILE\.gemini\antigravity\scratch\copilot-mcp"
-git clone https://github.com/unveroleone/copilot-mcp.git $dest
-Set-Location $dest
-npx -y pnpm install --frozen-lockfile
-npx -y pnpm build
+agy mcp remove copilot
 ```
-> 若新版 `pnpm` 报 `ERR_PNPM_IGNORED_BUILDS`（拦截开发依赖 `esbuild` 脚本），仅影响 `tsx` 开发/测试命令，不影响 `npx -y pnpm build`（`tsc`）生成 `dist/index.js`。
 
-### 2. 全局注册 `copilot` MCP 到 `agy`
-先查看绝对路径：
+### 2. 编译 `copilot-director` SDK 引擎
 ```powershell
-(Get-Command node).Source
-(Get-Command copilot).Source
-```
-再用 `agy mcp add` 注册：
-```powershell
-agy mcp add `
-  --env "COPILOT_MCP_BIN=<copilot 绝对路径>" `
-  --env "COPILOT_MODEL=gpt-6-astra" `
-  copilot `
-  "<node 绝对路径>" `
-  "$env:USERPROFILE\.gemini\antigravity\scratch\copilot-mcp\dist\index.js"
+Set-Location plugins\copilot-director
+npm install
+npm run build
 ```
 
 ### 3. 安装 `copilot-director` 插件
-将本仓库的 `plugins/copilot-director` 复制（或软链接/Junction）到：
+将编译后的 `plugins/copilot-director`（包含 `dist/` 与 `node_modules/`）复制（或软链接/Junction）到：
 - Windows：`%USERPROFILE%\.gemini\config\plugins\copilot-director`
 - macOS / Linux：`~/.gemini/config/plugins/copilot-director`
 
 ### 4. 校验安装结果
 ```powershell
-agy mcp list
 agy plugin validate "$env:USERPROFILE\.gemini\config\plugins\copilot-director" --strict
 agy plugin list
 ```
@@ -60,20 +46,21 @@ agy plugin list
 
 ## 三、验证与排错速查
 
-### 验证 Copilot CLI 默认模型可用
+### 验证 `@github/copilot-sdk` 与模型可用性
 ```powershell
-$env:COPILOT_MODEL = "gpt-6-astra"
-copilot -p "Reply with OK" --output-format json --no-color --no-ask-user
+node "$env:USERPROFILE\.gemini\config\plugins\copilot-director\scripts\copilot-run.mjs" --list-models
+node "$env:USERPROFILE\.gemini\config\plugins\copilot-director\scripts\copilot-run.mjs" --session smoke --prompt "Reply with OK" --effort low --timeout-ms 60000
+node "$env:USERPROFILE\.gemini\config\plugins\copilot-director\scripts\copilot-run.mjs" --forget-session smoke
 ```
 
 ### 常见故障表
 
 | 现象 / 报错 | 原因与处理 |
 | --- | --- |
-| `Error: No supported model available`（`exitCode: 1`） | 未配置 `COPILOT_MODEL` 或当前账号不可用该模型；在 `~/.gemini/config/mcp_config.json` 中确认已设置 `COPILOT_MODEL=gpt-6-astra`，或通过 `list_copilot_models` 查看账号可用模型目录。 |
-| `spawn copilot ENOENT` | MCP 子进程未继承到 `copilot` 所在目录；确保 `mcp_config.json` 中已设置 `COPILOT_MCP_BIN` 绝对路径。 |
-| 新安装的插件或 MCP 环境变量未生效 | 在 Antigravity 桌面端或 VS Code 中**新开一个对话**（必要时 Reload Window）。 |
-| `Session "..." is bound to ...` | 同名 `session` 已绑定其他目录；换新 session 名或调用 `forget_copilot_session`。 |
-| 排查某次调用为何失败 | 查看本地账本 `~/.copilot-mcp/ledger/attempts/<id>/` 中的 `start.json` 与 `end.json`。 |
+| 认证失败 / 未登录 | 运行 `copilot login` 完成 GitHub Copilot 授权，并确认已在 `https://github.com/settings/copilot` 开启 CLI 访问。 |
+| `Cannot find module .../dist/cli-runner.js` | 未执行构建或未同步 `dist/` / `node_modules/`；在 `plugins/copilot-director` 运行 `npm install && npm run build`，并重新运行 `install.ps1` / `install.sh`。 |
+| 默认模型不可用 | 使用 `--list-models` 查看账号可用模型，通过 `--model <name>` 或环境变量 `COPILOT_MODEL` 指定。 |
+| 写入被拒绝（`Permission denied` / out-of-scope） | 未传 `--allow-tool write` 时处于只读模式；或传入 `--allow-path` 后目标文件不在允许目录内。检查 `--allow-path` 范围。 |
+| Session 上下文需重置 | 传入 `--reset-session` 重新创建同名会话，或 `--forget-session <name>` 删除旧映射（会话映射保存在 `~/.gemini/copilot-director/sessions.json`）。 |
+| 新安装的插件未生效 | 在 Antigravity 桌面端或 VS Code 中**新开一个对话**（必要时 Reload Window）。 |
 | Windows 运行 `python` 无输出 | `PATH` 中命中了 `WindowsApps\python.exe` 空占位符；执行 `.\scripts\install.ps1 -FixPythonPath` 或在 Windows「应用执行别名」中关闭 Python 别名。 |
-| 升级上游 `copilot-mcp` | 进入 `copilot-mcp` 目录执行 `git pull && npx -y pnpm install --frozen-lockfile && npx -y pnpm build`。 |

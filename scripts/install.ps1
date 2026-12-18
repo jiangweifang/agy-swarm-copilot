@@ -1,18 +1,14 @@
 <#
 .SYNOPSIS
-  Install or update agy-copilot-patch (upstream unveroleone/copilot-mcp + copilot-director plugin) on Windows.
+  Install or update agy-copilot-patch (zero-MCP @github/copilot-sdk copilot-director v2) on Windows.
 
 .EXAMPLE
   .\scripts\install.ps1
-  .\scripts\install.ps1 -Model "gpt-6-astra" -Link
-  .\scripts\install.ps1 -SkipMcpBuild -Link
+  .\scripts\install.ps1 -Link
 #>
 [CmdletBinding()]
 param(
-  [string]$Model = "gpt-6-astra",
-  [string]$CopilotMcpDir = (Join-Path $env:USERPROFILE ".gemini\antigravity\scratch\copilot-mcp"),
   [switch]$Link,
-  [switch]$SkipMcpBuild,
   [switch]$FixPythonPath
 )
 
@@ -33,7 +29,7 @@ $pluginDest = Join-Path $pluginDestRoot "copilot-director"
 
 Write-Host "[1/5] Checking prerequisites..." -ForegroundColor Cyan
 $nodeBin = Require-Command "node" "Install Node.js 20+ from https://nodejs.org/"
-$gitBin  = Require-Command "git"  "Install Git from https://git-scm.com/"
+$npmBin  = Require-Command "npm"  "Install Node.js 20+ (includes npm) from https://nodejs.org/"
 $agyBin  = Require-Command "agy"  "Install Google Antigravity CLI first."
 $copilotCmd = Get-Command "copilot" -ErrorAction SilentlyContinue
 $copilotBin = if ($copilotCmd) {
@@ -41,61 +37,38 @@ $copilotBin = if ($copilotCmd) {
 } elseif (Test-Path "$env:LOCALAPPDATA\GitHubCopilotCLI\copilot.exe") {
   "$env:LOCALAPPDATA\GitHubCopilotCLI\copilot.exe"
 } else {
-  throw "GitHub Copilot CLI ('copilot') not found. Run: npm install -g @github/copilot && copilot login"
+  Write-Warning "Global 'copilot' CLI not found on PATH. Ensure you have authenticated via 'copilot login' (or npm install -g @github/copilot && copilot login)."
+  "(bundled via @github/copilot-sdk)"
 }
 
 Write-Host "  node:    $nodeBin"
-Write-Host "  git:     $gitBin"
+Write-Host "  npm:     $npmBin"
 Write-Host "  agy:     $agyBin"
 Write-Host "  copilot: $copilotBin"
 
-if (-not $SkipMcpBuild) {
-  Write-Host "[2/5] Cloning / updating upstream unveroleone/copilot-mcp..." -ForegroundColor Cyan
-  if (Test-Path (Join-Path $CopilotMcpDir ".git")) {
-    Push-Location $CopilotMcpDir
-    try {
-      git pull --ff-only
-    } finally {
-      Pop-Location
-    }
-  } else {
-    $parent = Split-Path -Parent $CopilotMcpDir
-    if (-not (Test-Path $parent)) { New-Item -ItemType Directory -Force -Path $parent | Out-Null }
-    git clone https://github.com/unveroleone/copilot-mcp.git $CopilotMcpDir
-  }
-
-  Write-Host "  Installing dependencies and building..."
-  Push-Location $CopilotMcpDir
-  try {
-    # Note: pnpm v11 may exit non-zero on ERR_PNPM_IGNORED_BUILDS (esbuild devDependency),
-    # which does not affect TypeScript compilation via `pnpm build`.
-    $prevPref = $ErrorActionPreference
-    $ErrorActionPreference = "Continue"
-    npx -y pnpm install --frozen-lockfile
-    $ErrorActionPreference = $prevPref
-
-    npx -y pnpm build
-    if ($LASTEXITCODE -ne 0) { throw "pnpm build failed with exit code $LASTEXITCODE" }
-  } finally {
-    Pop-Location
-  }
+Write-Host "[2/5] Cleaning up legacy global 'copilot' MCP registration (if present)..." -ForegroundColor Cyan
+$prevPref = $ErrorActionPreference
+$ErrorActionPreference = "Continue"
+& $agyBin mcp remove copilot *> $null
+$removed = ($LASTEXITCODE -eq 0)
+$ErrorActionPreference = $prevPref
+if ($removed) {
+  Write-Host "  Removed legacy 'copilot' MCP server from agy."
 } else {
-  Write-Host "[2/5] Skipping upstream copilot-mcp clone/build (-SkipMcpBuild)." -ForegroundColor Yellow
+  Write-Host "  No legacy 'copilot' MCP server registered."
 }
 
-$distIndex = Join-Path $CopilotMcpDir "dist\index.js"
-if (-not (Test-Path $distIndex)) {
-  throw "Compiled entrypoint not found: $distIndex"
-}
+Write-Host "[3/5] Installing dependencies and building copilot-director (@github/copilot-sdk)..." -ForegroundColor Cyan
+Push-Location $pluginSrc
+try {
+  & $npmBin install
+  if ($LASTEXITCODE -ne 0) { throw "npm install failed with exit code $LASTEXITCODE" }
 
-Write-Host "[3/5] Registering global 'copilot' MCP server in agy..." -ForegroundColor Cyan
-& $agyBin mcp add `
-  --env "COPILOT_MCP_BIN=$copilotBin" `
-  --env "COPILOT_MODEL=$Model" `
-  copilot `
-  $nodeBin `
-  $distIndex
-if ($LASTEXITCODE -ne 0) { throw "agy mcp add failed with exit code $LASTEXITCODE" }
+  & $npmBin run build
+  if ($LASTEXITCODE -ne 0) { throw "npm run build failed with exit code $LASTEXITCODE" }
+} finally {
+  Pop-Location
+}
 
 Write-Host "[4/5] Installing 'copilot-director' plugin..." -ForegroundColor Cyan
 if (-not (Test-Path $pluginDestRoot)) {
@@ -142,11 +115,10 @@ if ($FixPythonPath) {
   }
 }
 
-Write-Host "[5/5] Validating plugin and verifying registration..." -ForegroundColor Cyan
+Write-Host "[5/5] Validating plugin..." -ForegroundColor Cyan
 & $agyBin plugin validate $pluginDest --strict
 if ($LASTEXITCODE -ne 0) { throw "agy plugin validate failed with exit code $LASTEXITCODE" }
 
-& $agyBin mcp list
 & $agyBin plugin list
 
 Write-Host "`nDone! Start a new Antigravity conversation (or reload VS Code) to activate." -ForegroundColor Green

@@ -1,47 +1,40 @@
 ---
 name: copilot
 description: >-
-  Delegate coding, debugging, investigation, code review, adversarial design
-  review, or parallel multi-session work to GitHub Copilot CLI via the global
-  copilot MCP server (delegate_to_copilot) while minimizing Antigravity (AGY)
-  quota usage. Activate whenever the user says "use Copilot", "ask Copilot",
-  "review with Copilot", "adversarial review with Copilot", "second opinion
-  from Copilot", "delegate to Copilot", "让 Copilot 审", "丢给 Copilot 修",
-  "让 Copilot 做", or wants Copilot to handle work in the background or in
-  parallel.
+  Delegate coding, debugging, investigation, read-only code review, and
+  adversarial design review to GitHub Copilot via the zero-MCP
+  @github/copilot-sdk runner (scripts/copilot-run.mjs) while minimizing
+  Antigravity (AGY) quota usage. Activate whenever the user says "use Copilot",
+  "ask Copilot", "review with Copilot", "adversarial review with Copilot",
+  "second opinion from Copilot", "delegate to Copilot", "让 Copilot 审",
+  "丢给 Copilot 修", "让 Copilot 做", or wants Copilot to handle work directly.
 ---
 
-# Copilot Director
+# Copilot Director (Zero-MCP `@github/copilot-sdk`)
 
-Use AGY as a **thin, quota-minimal director** over the `copilot` MCP server
-(`call_mcp_tool` with `ServerName: "copilot"`).
+Use AGY as a **thin, quota-minimal director** over `scripts/copilot-run.mjs` (backed by `@github/copilot-sdk`):
+
+- Windows: `node "$env:USERPROFILE\.gemini\config\plugins\copilot-director\scripts\copilot-run.mjs"`
+- macOS / Linux: `node "$HOME/.gemini/config/plugins/copilot-director/scripts/copilot-run.mjs"`
 
 ## 1. Route by Intent
 
-| Intent | Mode | Key MCP settings |
+| Intent | Mode | Key CLI Flags |
 | --- | --- | --- |
-| Check setup / models / sessions | **Status** | `list_copilot_models` and/or `list_copilot_sessions` |
-| Review changes / branch diff | **Code Review** | Omit `allowTools`, `reviewKind: "code"`, `effort: "high"`, `episode`. Follow `copilot-review`. |
-| Challenge design / 挑刺 | **Adversarial Review** | Omit `allowTools`, `reviewKind: "plan"` or `"code"`, `effort: "high"`, `episode`. Follow `copilot-adversarial`. |
-| Fix bug / implement / diagnose | **Task / Rescue** | Shape with `copilot-prompting`. Omit `allowTools` for diagnosis; pass `allowTools` (`"write"` + scoped `shell(...)`), `denyTools`, `timeoutMs: 600000` for edits. |
-| Continue / apply top fix | **Resume** | Reuse the **same `session`** name (history is preserved). Reset with `forget_copilot_session` only if switching `workdir` or starting fresh. |
-| Parallel modules / `/swarm-copilot` | **Parallel Swarm** | Dispatch distinct `<project>:<role>` sessions in one turn. Follow `swarm-copilot`. |
+| Check models / sessions | **Status** | `--list-models` or `--list-sessions` |
+| Review changes / branch diff | **Code Review (Read-Only)** | **Omit `--allow-tool`**, `--session "<project>:review"`, `--effort high`. Present findings **verbatim**. |
+| Challenge design / 挑刺 | **Adversarial Review (Read-Only)** | **Omit `--allow-tool`**, `--session "<project>:adversarial"`, `--effort high`. Probe assumptions, edge cases, concurrency, auth, rollback, and failure modes. Present findings **verbatim**. |
+| Fix bug / implement / diagnose | **Bounded Task / Rescue** | Write prompt (goal, owned/off-limits paths, verbatim errors, acceptance checks) to a temp file and pass `--prompt-file "<prompt.txt>"`. Omit `--allow-tool` for diagnosis; pass `--allow-tool write`, scoped `--allow-tool "shell(<cmd>:*)"`, optional `--allow-path "<dir>"`, `--timeout-ms 600000`, and optional `--attachment <path>` for edits. |
+| Continue / apply top fix | **Resume** | Reuse the **same `--session`** name (history is persisted per `workdir`). Pass `--reset-session` or `--forget-session <name>` when switching `workdir` or starting fresh. |
+| Parallel modules / `/swarm-copilot` | **Parallel Swarm** | Follow `swarm-copilot` (native Swarm with `--allow-path` per writer). |
 
 ## 2. Operating Rules
 
-1. **Do not do the work first**: Never bulk-read files, grep the repo, draft a
-   step-by-step plan, or run build/test loops in AGY when Copilot can run them.
-2. **Model**: Default to `model: "gpt-6-astra"` (skip `list_copilot_models`
-   unless the user asks for another model or `gpt-6-astra` errors).
-3. **Single-writer sessions & timeouts**: Different `session` names run in
-   parallel; concurrent calls to the *same* `session` are rejected. Use
-   `timeoutMs: 600000` (10 min; max `1800000`) for write/build/refactor tasks.
-4. **Background or isolated worktrees**: Delegate via `copilot-worker`
-   (`Workspace: "share"` when concurrent writers would collide on build trees).
+1. **Do not do the work first**: Never bulk-read files, grep the repo, draft a step-by-step plan, or run build/test loops in AGY when Copilot can run them.
+2. **Model**: Default to `--model gpt-6-astra` (skip `--list-models` unless the user asks for another model or `gpt-6-astra` errors).
+3. **Read-only by default**: Omitting `--allow-tool` enforces runtime read-only mode (approves reads and read-only `git status/diff/log/show`, hard-rejects writes and mutating shell commands).
+4. **Runtime write isolation**: For bounded edits, pass `--allow-path "<owned-dir>"` (repeatable) so out-of-scope writes are hard-rejected at runtime.
 5. **Preserve review voice & compact task output**:
-   - Present review findings **verbatim** and record completed reviews with
-     `record_review_triage` (`attemptId`).
-   - Require compact summaries (files, 3–5 bullets, test status, blockers) for
-     implementation tasks.
-6. **Never silently fall back**: On auth, CLI, or model errors, diagnose or
-   report the exact blocker rather than absorbing the work into AGY.
+   - Present code review and adversarial review findings **verbatim** without softening or rewriting.
+   - Require compact summaries (files modified, 3–5 bullets, test status, blockers) for implementation tasks.
+6. **Never silently fall back**: On auth (`copilot login`), CLI, SDK, or model errors, diagnose or report the exact blocker rather than absorbing the work into AGY.
