@@ -9,12 +9,20 @@ export const DEFAULT_DENY_TOOLS: readonly string[] = [
   "shell(rm -rf /*)",
 ];
 
+export interface PermissionDecisionEvent {
+  kind: string;
+  approved: boolean;
+  summary: string;
+  feedback?: string;
+}
+
 export interface PermissionPolicyOptions {
   workdir: string;
   addDirs?: readonly string[];
   allowTools?: readonly string[];
   denyTools?: readonly string[];
   allowPaths?: readonly string[];
+  onDecision?: (event: PermissionDecisionEvent) => void;
 }
 
 export interface PermissionPolicy {
@@ -69,16 +77,45 @@ function parseToolRule(raw: string): ParsedToolRule {
   };
 }
 
+function matchesCommandPrefix(candidate: string, prefix: string): boolean {
+  const isWin = process.platform === "win32";
+  const cand = isWin ? candidate.toLowerCase() : candidate;
+  const pref = isWin ? prefix.toLowerCase() : prefix;
+  if (cand === pref || cand.startsWith(`${pref} `) || cand.startsWith(`${pref}\t`)) {
+    return true;
+  }
+  if (isWin && !pref.includes(" ") && !pref.includes("\t")) {
+    for (const ext of [".exe", ".cmd", ".bat", ".ps1"]) {
+      const withExt = `${pref}${ext}`;
+      if (cand === withExt || cand.startsWith(`${withExt} `) || cand.startsWith(`${withExt}\t`)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 function matchesPattern(value: string, pattern: string | null): boolean {
   if (pattern === null || pattern === "*") {
     return true;
   }
   const candidate = value.trim();
+  // Support CLI-style colon wildcard syntax such as "shell(node:*)" or "shell(npm run:*)"
+  if (pattern.endsWith(":*")) {
+    const cmdPrefix = pattern.slice(0, -2).trim();
+    if (!cmdPrefix || cmdPrefix === "*") {
+      return true;
+    }
+    return matchesCommandPrefix(candidate, cmdPrefix);
+  }
   if (pattern.endsWith("*")) {
     const prefix = pattern.slice(0, -1);
+    if (process.platform === "win32") {
+      return candidate.toLowerCase().startsWith(prefix.toLowerCase());
+    }
     return candidate.startsWith(prefix);
   }
-  return candidate === pattern || candidate.startsWith(`${pattern} `) || candidate.startsWith(`${pattern}\t`);
+  return matchesCommandPrefix(candidate, pattern);
 }
 
 function isStrictlyReadOnlyGitCommand(commandText: string, hasWriteFileRedirection: boolean): boolean {
@@ -98,6 +135,12 @@ function isStrictlyReadOnlyGitCommand(commandText: string, hasWriteFileRedirecti
   return true;
 }
 
+function approve(): PermissionRequestResult {
+  // @github/copilot-sdk runtime permission orchestrator expects "approve-once"
+  // (returning legacy "approved" fails the native tool permission flow).
+  return { kind: "approve-once" };
+}
+
 function reject(feedback: string): PermissionRequestResult {
   return { kind: "reject", feedback };
 }
@@ -111,11 +154,43 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
 
   const allowRules = (options.allowTools ?? []).map(parseToolRule);
   const isReadOnly = allowRules.length === 0;
+  const allowWindowsPowerShell =
+    process.platform === "win32" &&
+    allowRules.some((rule) => {
+      if (rule.kind !== "shell" || rule.pattern === null) {
+        return false;
+      }
+      const lower = rule.pattern.toLowerCase();
+      return (
+        lower === "powershell:*" ||
+        lower === "powershell *" ||
+        lower === "powershell*" ||
+        lower === "powershell" ||
+        lower === "pwsh:*" ||
+        lower === "pwsh *" ||
+        lower === "pwsh*" ||
+        lower === "pwsh"
+      );
+    });
 
   const denyRuleStrings = [...DEFAULT_DENY_TOOLS, ...(options.denyTools ?? [])];
   const denyRules = denyRuleStrings.map(parseToolRule);
 
   const filesModified = new Set<string>();
+
+  function emitDecision(kind: string, approved: boolean, summary: string, feedback?: string): void {
+    options.onDecision?.({ kind, approved, summary, feedback });
+  }
+
+  function approveWithLog(kind: string, summary: string): PermissionRequestResult {
+    emitDecision(kind, true, summary);
+    return approve();
+  }
+
+  function rejectWithLog(kind: string, summary: string, feedback: string): PermissionRequestResult {
+    emitDecision(kind, false, summary, feedback);
+    return reject(feedback);
+  }
 
   function findMatchingDeny(kind: string, value: string): string | null {
     for (let i = 0; i < denyRules.length; i++) {
@@ -143,11 +218,11 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
     switch (request.kind) {
       case "read": {
         if (request.requestSandboxBypass) {
-          return reject("Sandbox bypass is not permitted for read requests.");
+          return rejectWithLog("read", request.path, "Sandbox bypass is not permitted for read requests.");
         }
         const denied = findMatchingDeny("read", request.path);
         if (denied) {
-          return reject(`Read denied by rule: ${denied}`);
+          return rejectWithLog("read", request.path, `Read denied by rule: ${denied}`);
         }
         const candidates = [resolve(workdir, request.path)];
         if (request.resolvedPath) {
@@ -155,24 +230,30 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
         }
         for (const candidate of candidates) {
           if (!isPathWithinAny(candidate, readRoots)) {
-            return reject(
+            return rejectWithLog(
+              "read",
+              request.path,
               `Read rejected: '${request.path}' is outside allowed directories (${readRoots.join(", ")}).`,
             );
           }
         }
-        return { kind: "approved" };
+        return approveWithLog("read", request.path);
       }
 
       case "write": {
         if (isReadOnly || !hasAllowRule("write")) {
-          return reject("Write rejected: session is read-only (pass --allow-tool write to permit edits).");
+          return rejectWithLog(
+            "write",
+            request.fileName,
+            "Write rejected: session is read-only (pass --allow-tool write to permit edits).",
+          );
         }
         if (request.requestSandboxBypass) {
-          return reject("Sandbox bypass is not permitted for write requests.");
+          return rejectWithLog("write", request.fileName, "Sandbox bypass is not permitted for write requests.");
         }
         const denied = findMatchingDeny("write", request.fileName);
         if (denied) {
-          return reject(`Write denied by rule: ${denied}`);
+          return rejectWithLog("write", request.fileName, `Write denied by rule: ${denied}`);
         }
 
         const primaryTarget = resolve(workdir, request.fileName);
@@ -190,96 +271,110 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
 
         for (const candidate of candidates) {
           if (!isPathWithinAny(candidate, writeRoots)) {
-            return reject(
+            return rejectWithLog(
+              "write",
+              request.fileName,
               `Write rejected: '${request.fileName}' is outside owned --allow-path boundaries (${writeRoots.join(", ")}).`,
             );
           }
         }
 
         filesModified.add(primaryTarget);
-        return { kind: "approved" };
+        return approveWithLog("write", request.fileName);
       }
 
       case "shell": {
+        const fullCmd = request.fullCommandText.trim();
         if (request.requestSandboxBypass) {
-          return reject("Sandbox bypass is not permitted for shell commands.");
+          return rejectWithLog("shell", fullCmd, "Sandbox bypass is not permitted for shell commands.");
         }
 
-        const fullCmd = request.fullCommandText.trim();
         const deniedFull = findMatchingDeny("shell", fullCmd);
         if (deniedFull) {
-          return reject(`Shell command denied by rule: ${deniedFull}`);
+          return rejectWithLog("shell", fullCmd, `Shell command denied by rule: ${deniedFull}`);
         }
         if (request.commandSegments) {
           for (const seg of request.commandSegments) {
             const deniedSeg = findMatchingDeny("shell", seg.fullCommandText);
             if (deniedSeg) {
-              return reject(`Shell command segment denied by rule: ${deniedSeg}`);
+              return rejectWithLog("shell", fullCmd, `Shell command segment denied by rule: ${deniedSeg}`);
             }
           }
         }
 
         if (isStrictlyReadOnlyGitCommand(fullCmd, request.hasWriteFileRedirection)) {
-          return { kind: "approved" };
+          return approveWithLog("shell", fullCmd);
         }
 
         if (isReadOnly) {
-          return reject(
+          return rejectWithLog(
+            "shell",
+            fullCmd,
             `Read-only mode: shell command '${fullCmd}' is not permitted (only read-only git status/diff/log/show are allowed).`,
           );
         }
 
-        // Unrestricted `shell` allow rule approves any non-denied command.
-        if (hasAllowRule("shell")) {
-          return { kind: "approved" };
+        // Unrestricted `shell` allow rule (or `shell(powershell:*)` on Windows) approves any non-denied command.
+        if (hasAllowRule("shell") || allowWindowsPowerShell) {
+          return approveWithLog("shell", fullCmd);
         }
 
         // Scoped `shell(...)` rules must match the full command or every parsed segment.
         if (request.commandSegments && request.commandSegments.length > 0) {
-          const allSegmentsAllowed = request.commandSegments.every((seg) =>
-            hasAllowRule("shell", seg.fullCommandText),
+          const allSegmentsAllowed = request.commandSegments.every(
+            (seg) =>
+              hasAllowRule("shell", seg.fullCommandText) ||
+              (!request.hasWriteFileRedirection && isStrictlyReadOnlyGitCommand(seg.fullCommandText, false)),
           );
           if (allSegmentsAllowed) {
-            return { kind: "approved" };
+            return approveWithLog("shell", fullCmd);
           }
         } else if (!SHELL_CHAIN_META_RE.test(fullCmd) && hasAllowRule("shell", fullCmd)) {
-          return { kind: "approved" };
+          return approveWithLog("shell", fullCmd);
         }
 
-        return reject(`Shell command rejected: '${fullCmd}' is not matched by any --allow-tool shell(...) rule.`);
+        return rejectWithLog(
+          "shell",
+          fullCmd,
+          `Shell command rejected: '${fullCmd}' is not matched by any --allow-tool shell(...) rule.`,
+        );
       }
 
       case "url": {
         if (request.requestSandboxBypass) {
-          return reject("Sandbox bypass is not permitted for URL requests.");
+          return rejectWithLog("url", request.url, "Sandbox bypass is not permitted for URL requests.");
         }
         const denied = findMatchingDeny("url", request.url);
         if (denied) {
-          return reject(`URL denied by rule: ${denied}`);
+          return rejectWithLog("url", request.url, `URL denied by rule: ${denied}`);
         }
         if (!isReadOnly && (hasAllowRule("url") || hasAllowRule("url", request.url))) {
-          return { kind: "approved" };
+          return approveWithLog("url", request.url);
         }
-        return reject(`URL access rejected: '${request.url}' is not permitted.`);
+        return rejectWithLog("url", request.url, `URL access rejected: '${request.url}' is not permitted.`);
       }
 
       case "mcp": {
         const mcpKey = `${request.serverName}:${request.toolName}`;
         const denied = findMatchingDeny("mcp", mcpKey) ?? findMatchingDeny("mcp", request.serverName);
         if (denied) {
-          return reject(`MCP tool denied by rule: ${denied}`);
+          return rejectWithLog("mcp", mcpKey, `MCP tool denied by rule: ${denied}`);
         }
         if (
           !isReadOnly &&
           (hasAllowRule("mcp") || hasAllowRule("mcp", request.serverName) || hasAllowRule("mcp", mcpKey))
         ) {
-          return { kind: "approved" };
+          return approveWithLog("mcp", mcpKey);
         }
-        return reject(`MCP tool rejected: '${mcpKey}' is not permitted.`);
+        return rejectWithLog("mcp", mcpKey, `MCP tool rejected: '${mcpKey}' is not permitted.`);
       }
 
       default:
-        return reject(`Permission request kind '${request.kind}' is not permitted by copilot-director policy.`);
+        return rejectWithLog(
+          request.kind,
+          request.kind,
+          `Permission request kind '${request.kind}' is not permitted by copilot-director policy.`,
+        );
     }
   };
 

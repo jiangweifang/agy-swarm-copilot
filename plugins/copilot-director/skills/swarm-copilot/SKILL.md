@@ -59,9 +59,11 @@ verifier `brief` is public and self-contained, and MUST instruct the worker to:
    ```powershell
    node "$env:USERPROFILE\.gemini\config\plugins\copilot-director\scripts\copilot-run.mjs" `
      --session "<project>:<role>" --workdir "<worker cwd>" --prompt-file "<prompt.txt>" `
-     --model gpt-6-astra --effort high --allow-tool write --allow-path "<owned-dir>" --allow-tool "shell(<cmd>:*)"
+     --model gpt-6.3-astra --effort medium --allow-tool write --allow-path "<owned-dir>" --allow-tool "shell(<cmd>:*)"
    ```
    *(On Unix/macOS use `"$HOME/.gemini/config/plugins/copilot-director/scripts/copilot-run.mjs"`.
+   Default to `--model gpt-6.3-astra --effort medium` for swarm workers unless the
+   user explicitly requests another model or reasoning effort.
    Always pass `--allow-path "<owned-dir>"` (repeatable) for writer workers so
    runtime path hard-isolation blocks out-of-scope edits. Pass `--attachment "<image-path>"`
    when inspecting UI screenshots. For read-only `verifier`/research workers,

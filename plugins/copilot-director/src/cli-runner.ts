@@ -2,8 +2,8 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { forgetSession, listModels, listSessions, runTurn } from "./engine.js";
 
-const DEFAULT_MODEL = process.env.COPILOT_MODEL || "gpt-6-astra";
-const DEFAULT_EFFORT = "high";
+const DEFAULT_MODEL = process.env.COPILOT_MODEL || "gpt-6.3-astra";
+const DEFAULT_EFFORT = "medium";
 const VALID_EFFORTS = new Set(["none", "minimal", "low", "medium", "high", "xhigh", "max"]);
 const DEFAULT_TIMEOUT_MS = 600_000;
 const MAX_TIMEOUT_MS = 1_800_000;
@@ -26,6 +26,7 @@ export interface CliOptions {
   listModels: boolean;
   listSessions: boolean;
   forgetSession: string;
+  quiet: boolean;
   help: boolean;
 }
 
@@ -38,8 +39,8 @@ Options:
   --prompt <text>          Prompt text
   --prompt-file <path>     Read prompt text from UTF-8 file (recommended on Windows)
   --stdin                  Read prompt text from stdin
-  --model <name>           Copilot model [default: COPILOT_MODEL or "gpt-6-astra"]
-  --effort <level>         Reasoning effort: none|minimal|low|medium|high|xhigh|max [default: "high"]
+  --model <name>           Copilot model [default: COPILOT_MODEL or "gpt-6.3-astra"]
+  --effort <level>         Reasoning effort: none|minimal|low|medium|high|xhigh|max [default: "medium"]
   --allow-tool <tool>      Grant tool permission (repeatable; omit for read-only)
   --deny-tool <tool>       Deny tool permission (repeatable)
   --allow-path <path>      Restrict write operations to path(s) (repeatable)
@@ -50,6 +51,7 @@ Options:
   --list-models            List available Copilot models and exit
   --list-sessions          List Copilot sessions (filtered by --workdir if passed) and exit
   --forget-session <name>  Delete persisted session for (workdir, name) and exit
+  --quiet                  Suppress live progress logs on stderr
   -h, --help               Show this help`);
 }
 
@@ -72,6 +74,7 @@ export function parseArgs(argv: string[]): CliOptions {
     listModels: false,
     listSessions: false,
     forgetSession: "",
+    quiet: false,
     help: false,
   };
 
@@ -149,6 +152,9 @@ export function parseArgs(argv: string[]): CliOptions {
         break;
       case "--forget-session":
         opts.forgetSession = next();
+        break;
+      case "--quiet":
+        opts.quiet = true;
         break;
       default:
         throw new Error(`Unknown option: ${arg}`);
@@ -234,6 +240,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
     attachments: opts.attachments,
     timeoutMs: opts.timeoutMs,
     resetSession: opts.resetSession,
+    onProgress: opts.quiet ? undefined : (line) => console.error(line),
   });
 
   const exitLabel = result.timedOut ? "TIMEOUT" : result.aborted ? "ABORTED" : result.sessionError ? "1" : "0";

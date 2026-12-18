@@ -69,8 +69,8 @@ describe("createPermissionPolicy - read-only mode", () => {
     const policy = createPermissionPolicy({ workdir, addDirs: [extraDir] });
     expect(policy.isReadOnly).toBe(true);
 
-    expect(await policy.handler(makeReadReq("src/app.ts"), invocation)).toEqual({ kind: "approved" });
-    expect(await policy.handler(makeReadReq(join(extraDir, "spec.md")), invocation)).toEqual({ kind: "approved" });
+    expect(await policy.handler(makeReadReq("src/app.ts"), invocation)).toEqual({ kind: "approve-once" });
+    expect(await policy.handler(makeReadReq(join(extraDir, "spec.md")), invocation)).toEqual({ kind: "approve-once" });
 
     const outside = await policy.handler(makeReadReq("../secret.txt"), invocation);
     expect(outside).toMatchObject({ kind: "reject" });
@@ -79,10 +79,10 @@ describe("createPermissionPolicy - read-only mode", () => {
   it("approves strictly read-only git inspection commands and blocks mutating/chained shell", async () => {
     const policy = createPermissionPolicy({ workdir });
 
-    expect(await policy.handler(makeShellReq("git status"), invocation)).toEqual({ kind: "approved" });
-    expect(await policy.handler(makeShellReq("git diff HEAD~1"), invocation)).toEqual({ kind: "approved" });
-    expect(await policy.handler(makeShellReq("git log --oneline -n 10"), invocation)).toEqual({ kind: "approved" });
-    expect(await policy.handler(makeShellReq("git show abc123"), invocation)).toEqual({ kind: "approved" });
+    expect(await policy.handler(makeShellReq("git status"), invocation)).toEqual({ kind: "approve-once" });
+    expect(await policy.handler(makeShellReq("git diff HEAD~1"), invocation)).toEqual({ kind: "approve-once" });
+    expect(await policy.handler(makeShellReq("git log --oneline -n 10"), invocation)).toEqual({ kind: "approve-once" });
+    expect(await policy.handler(makeShellReq("git show abc123"), invocation)).toEqual({ kind: "approve-once" });
 
     expect(await policy.handler(makeShellReq("git status && rm -rf ."), invocation)).toMatchObject({ kind: "reject" });
     expect(await policy.handler(makeShellReq("git diff > patch.txt", { hasWriteFileRedirection: true }), invocation)).toMatchObject({ kind: "reject" });
@@ -122,10 +122,10 @@ describe("createPermissionPolicy - write mode and --allow-path isolation", () =>
     });
 
     const ok1 = await policy.handler(makeWriteReq("src/owned/parser.ts"), invocation);
-    expect(ok1).toEqual({ kind: "approved" });
+    expect(ok1).toEqual({ kind: "approve-once" });
 
     const ok2 = await policy.handler(makeWriteReq(join(workdir, "tests", "owned", "parser.test.ts")), invocation);
-    expect(ok2).toEqual({ kind: "approved" });
+    expect(ok2).toEqual({ kind: "approve-once" });
 
     // Inside workdir, but outside --allow-path
     const out1 = await policy.handler(makeWriteReq("src/other/file.ts"), invocation);
@@ -168,15 +168,43 @@ describe("createPermissionPolicy - write mode and --allow-path isolation", () =>
 describe("createPermissionPolicy - shell allow/deny rules", () => {
   const workdir = resolve("D:\\workspace\\repo");
 
-  it("matches scoped shell(...) allow rules and blocks unmatched commands", async () => {
+  it("matches scoped shell(...) allow rules including cmd:* colon wildcards and blocks unmatched commands", async () => {
     const policy = createPermissionPolicy({
       workdir,
-      allowTools: ["write", "shell(npm test)", "shell(npm run *)"],
+      allowTools: ["write", "shell(npm test)", "shell(npm run *)", "shell(node:*)", "shell(dotnet:*)"],
     });
 
-    expect(await policy.handler(makeShellReq("npm test"), invocation)).toEqual({ kind: "approved" });
-    expect(await policy.handler(makeShellReq("npm run build"), invocation)).toEqual({ kind: "approved" });
+    expect(await policy.handler(makeShellReq("npm test"), invocation)).toEqual({ kind: "approve-once" });
+    expect(await policy.handler(makeShellReq("npm run build"), invocation)).toEqual({ kind: "approve-once" });
+    expect(await policy.handler(makeShellReq("node script.mjs --flag"), invocation)).toEqual({ kind: "approve-once" });
+    expect(await policy.handler(makeShellReq("dotnet test"), invocation)).toEqual({ kind: "approve-once" });
     expect(await policy.handler(makeShellReq("curl https://evil.com"), invocation)).toMatchObject({ kind: "reject" });
+
+    // Multi-segment mixing read-only git + allowed dotnet
+    const mixed = await policy.handler(
+      makeShellReq("git status; dotnet test", {
+        commandSegments: [
+          { identifier: "git", fullCommandText: "git status" },
+          { identifier: "dotnet", fullCommandText: "dotnet test" },
+        ],
+      }),
+      invocation,
+    );
+    expect(mixed).toEqual({ kind: "approve-once" });
+  });
+
+  it("supports shell(powershell:*) on Windows while still enforcing deny rules", async () => {
+    if (process.platform !== "win32") {
+      return;
+    }
+    const policy = createPermissionPolicy({
+      workdir,
+      allowTools: ["shell(powershell:*)"],
+    });
+
+    expect(await policy.handler(makeShellReq("$files = Get-ChildItem ."), invocation)).toEqual({ kind: "approve-once" });
+    expect(await policy.handler(makeShellReq("git push origin main"), invocation)).toMatchObject({ kind: "reject" });
+    expect(await policy.handler(makeShellReq("git reset --hard HEAD~1"), invocation)).toMatchObject({ kind: "reject" });
   });
 
   it("always blocks default destructive commands and --deny-tool even with unrestricted shell", async () => {
@@ -186,7 +214,7 @@ describe("createPermissionPolicy - shell allow/deny rules", () => {
       denyTools: ["shell(npm publish*)"],
     });
 
-    expect(await policy.handler(makeShellReq("npm test"), invocation)).toEqual({ kind: "approved" });
+    expect(await policy.handler(makeShellReq("npm test"), invocation)).toEqual({ kind: "approve-once" });
     expect(await policy.handler(makeShellReq("git push"), invocation)).toMatchObject({ kind: "reject" });
     expect(await policy.handler(makeShellReq("git push origin main"), invocation)).toMatchObject({ kind: "reject" });
     expect(await policy.handler(makeShellReq("git reset --hard HEAD~1"), invocation)).toMatchObject({ kind: "reject" });

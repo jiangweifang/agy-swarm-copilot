@@ -30,6 +30,7 @@ export interface RunTurnOptions {
   attachments: string[];
   timeoutMs: number;
   resetSession: boolean;
+  onProgress?: (line: string) => void;
 }
 
 export interface RunTurnResult {
@@ -108,17 +109,51 @@ async function stopClientSafely(client: CopilotClient): Promise<void> {
   }
 }
 
+function truncateOneLine(text: string, maxLen: number = 120): string {
+  const single = text.replace(/\s+/g, " ").trim();
+  return single.length > maxLen ? `${single.slice(0, maxLen - 3)}...` : single;
+}
+
+function summarizeToolArgs(args: unknown): string {
+  if (!args || typeof args !== "object") {
+    return "";
+  }
+  const obj = args as Record<string, unknown>;
+  for (const key of ["path", "pattern", "command", "query", "url", "fileName"]) {
+    const val = obj[key];
+    if (typeof val === "string" && val.trim()) {
+      return truncateOneLine(val, 100);
+    }
+  }
+  return "";
+}
+
 export async function runTurn(options: RunTurnOptions): Promise<RunTurnResult> {
   const workdir = resolve(options.workdir);
   const resolvedAddDirs = options.addDirs.map((d) => resolve(workdir, d));
+  const startedAt = Date.now();
+  let lastProgressAt = startedAt;
+  let turnCount = 0;
+
+  const progress = (msg: string): void => {
+    lastProgressAt = Date.now();
+    options.onProgress?.(`[copilot] ${msg}`);
+  };
+
   const permissionPolicy = createPermissionPolicy({
     workdir,
     addDirs: resolvedAddDirs,
     allowTools: options.allowTools,
     denyTools: options.denyTools,
     allowPaths: options.allowPaths,
+    onDecision: (decision) => {
+      if (!decision.approved) {
+        progress(`permission rejected (${decision.kind}): ${truncateOneLine(decision.feedback || decision.summary, 140)}`);
+      }
+    },
   });
 
+  progress(`starting client (model=${options.model}, effort=${options.effort}, mode=${permissionPolicy.isReadOnly ? "read-only" : "allow-tools"})`);
   const client = createClient();
   await client.start();
 
@@ -164,8 +199,21 @@ export async function runTurn(options: RunTurnOptions): Promise<RunTurnResult> {
       saveSessionStore(store);
     }
 
+    progress(`session ready: ${options.sessionName} (${sessionId.slice(0, 8)})`);
+
     const unsubscribe = session.on((event: SessionEvent) => {
-      if (event.type === "assistant.message") {
+      if (event.type === "assistant.turn_start") {
+        turnCount += 1;
+        progress(`turn ${turnCount} started`);
+      } else if (event.type === "tool.execution_start") {
+        const preview = summarizeToolArgs(event.data?.arguments);
+        progress(`tool: ${event.data?.toolName || "unknown"}${preview ? ` (${preview})` : ""}`);
+      } else if (event.type === "tool.execution_complete") {
+        if (event.data && event.data.success === false) {
+          const errMsg = event.data.error?.message || event.data.result?.content || "failed";
+          progress(`tool error: ${truncateOneLine(String(errMsg), 140)}`);
+        }
+      } else if (event.type === "assistant.message") {
         const content = event.data?.content;
         if (typeof content === "string" && content.trim()) {
           assistantMessages.push(content.trim());
@@ -173,14 +221,26 @@ export async function runTurn(options: RunTurnOptions): Promise<RunTurnResult> {
       } else if (event.type === "session.model_change") {
         if (typeof event.data?.newModel === "string" && event.data.newModel) {
           observedModel = event.data.newModel;
+          progress(`model changed: ${observedModel}`);
         }
       } else if (event.type === "session.error") {
         sessionError = {
           type: event.data?.errorType || "session.error",
           message: event.data?.message || "Unknown session error",
         };
+        progress(`session error (${sessionError.type}): ${truncateOneLine(sessionError.message, 140)}`);
       }
     });
+
+    const HEARTBEAT_MS = 20_000;
+    const heartbeatTimer = setInterval(() => {
+      const idleMs = Date.now() - lastProgressAt;
+      if (idleMs >= HEARTBEAT_MS - 500) {
+        const elapsedSec = Math.round((Date.now() - startedAt) / 1000);
+        progress(`still running... (${elapsedSec}s elapsed, turn ${turnCount})`);
+      }
+    }, HEARTBEAT_MS);
+    heartbeatTimer.unref?.();
 
     const activeSession = session;
     const timeoutTimer = setTimeout(() => {
@@ -240,6 +300,7 @@ export async function runTurn(options: RunTurnOptions): Promise<RunTurnResult> {
       }
       throw err;
     } finally {
+      clearInterval(heartbeatTimer);
       clearTimeout(timeoutTimer);
       process.removeListener("SIGINT", onSignal);
       process.removeListener("SIGTERM", onSignal);
