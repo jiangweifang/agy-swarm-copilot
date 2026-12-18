@@ -1,0 +1,5 @@
+{
+  "model": "gpt-6.3-astra",
+  "effort": "medium",
+  "timeoutMs": 600000
+}

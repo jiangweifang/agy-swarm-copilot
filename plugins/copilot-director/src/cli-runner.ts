@@ -1,12 +1,97 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { forgetSession, listModels, listSessions, runTurn } from "./engine.js";
 
-const DEFAULT_MODEL = process.env.COPILOT_MODEL || "gpt-6.3-astra";
-const DEFAULT_EFFORT = process.env.COPILOT_EFFORT || "medium";
+const FALLBACK_MODEL = "gpt-6.3-astra";
+const FALLBACK_EFFORT = "medium";
 const VALID_EFFORTS = new Set(["none", "minimal", "low", "medium", "high", "xhigh", "max"]);
-const DEFAULT_TIMEOUT_MS = 600_000;
+const FALLBACK_TIMEOUT_MS = 600_000;
 const MAX_TIMEOUT_MS = 1_800_000;
+
+export interface DirectorConfig {
+  model: string;
+  effort: string;
+  timeoutMs: number;
+}
+
+const DEFAULT_PLUGIN_CONFIG_PATH = resolve(
+  dirname(fileURLToPath(import.meta.url)),
+  "..",
+  "config.json",
+);
+const DEFAULT_USER_CONFIG_PATH = join(homedir(), ".gemini", "copilot-director", "config.json");
+
+function readConfigFile(filePath: string): Partial<DirectorConfig> {
+  if (!existsSync(filePath)) {
+    return {};
+  }
+  const raw = readFileSync(filePath, "utf8");
+  const parsed = JSON.parse(raw) as Record<string, unknown>;
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error(`Invalid config in ${filePath}: expected a JSON object.`);
+  }
+  const out: Partial<DirectorConfig> = {};
+  if (parsed.model !== undefined) {
+    if (typeof parsed.model !== "string" || !parsed.model.trim()) {
+      throw new Error(`Invalid "model" in ${filePath}: expected a non-empty string.`);
+    }
+    out.model = parsed.model.trim();
+  }
+  if (parsed.effort !== undefined) {
+    if (typeof parsed.effort !== "string" || !VALID_EFFORTS.has(parsed.effort.trim().toLowerCase())) {
+      throw new Error(
+        `Invalid "effort" in ${filePath}: expected one of ${[...VALID_EFFORTS].join(", ")}.`,
+      );
+    }
+    out.effort = parsed.effort.trim().toLowerCase();
+  }
+  if (parsed.timeoutMs !== undefined) {
+    if (
+      typeof parsed.timeoutMs !== "number" ||
+      !Number.isFinite(parsed.timeoutMs) ||
+      parsed.timeoutMs < 1000
+    ) {
+      throw new Error(`Invalid "timeoutMs" in ${filePath}: expected a number >= 1000.`);
+    }
+    out.timeoutMs = Math.min(Math.trunc(parsed.timeoutMs), MAX_TIMEOUT_MS);
+  }
+  return out;
+}
+
+export function loadConfig(options?: {
+  pluginConfigPath?: string;
+  userConfigPath?: string;
+  env?: NodeJS.ProcessEnv;
+}): DirectorConfig {
+  const pluginCfg = readConfigFile(options?.pluginConfigPath ?? DEFAULT_PLUGIN_CONFIG_PATH);
+  const userCfg = readConfigFile(options?.userConfigPath ?? DEFAULT_USER_CONFIG_PATH);
+  const env = options?.env ?? process.env;
+
+  const envModel = env.COPILOT_MODEL?.trim();
+  const envEffortRaw = env.COPILOT_EFFORT?.trim().toLowerCase();
+  if (envEffortRaw && !VALID_EFFORTS.has(envEffortRaw)) {
+    throw new Error(
+      `Invalid COPILOT_EFFORT "${envEffortRaw}". Expected one of: ${[...VALID_EFFORTS].join(", ")}`,
+    );
+  }
+  const envTimeoutRaw = env.COPILOT_TIMEOUT_MS?.trim();
+  let envTimeout: number | undefined;
+  if (envTimeoutRaw) {
+    const parsed = Number.parseInt(envTimeoutRaw, 10);
+    if (!Number.isFinite(parsed) || parsed < 1000) {
+      throw new Error("COPILOT_TIMEOUT_MS must be >= 1000");
+    }
+    envTimeout = Math.min(parsed, MAX_TIMEOUT_MS);
+  }
+
+  return {
+    model: envModel || userCfg.model || pluginCfg.model || FALLBACK_MODEL,
+    effort: envEffortRaw || userCfg.effort || pluginCfg.effort || FALLBACK_EFFORT,
+    timeoutMs: envTimeout ?? userCfg.timeoutMs ?? pluginCfg.timeoutMs ?? FALLBACK_TIMEOUT_MS,
+  };
+}
 
 export interface CliOptions {
   session: string;
@@ -30,7 +115,7 @@ export interface CliOptions {
   help: boolean;
 }
 
-function printHelp(): void {
+function printHelp(defaults: DirectorConfig): void {
   console.log(`Usage: node copilot-run.mjs [options]
 
 Options:
@@ -39,14 +124,14 @@ Options:
   --prompt <text>          Prompt text
   --prompt-file <path>     Read prompt text from UTF-8 file (recommended on Windows)
   --stdin                  Read prompt text from stdin
-  --model <name>           Copilot model [default: COPILOT_MODEL or "gpt-6.3-astra"]
-  --effort <level>         Reasoning effort: none|minimal|low|medium|high|xhigh|max [default: COPILOT_EFFORT or "medium"]
+  --model <name>           Copilot model [default: "${defaults.model}"]
+  --effort <level>         Reasoning effort: none|minimal|low|medium|high|xhigh|max [default: "${defaults.effort}"]
   --allow-tool <tool>      Grant tool permission (repeatable; omit for read-only)
   --deny-tool <tool>       Deny tool permission (repeatable)
   --allow-path <path>      Restrict write operations to path(s) (repeatable)
   --add-dir <dir>          Extra accessible directory (repeatable)
   --attachment <path>      Attach a file to the prompt (repeatable)
-  --timeout-ms <ms>        Timeout in ms [default: 600000, max: 1800000]
+  --timeout-ms <ms>        Timeout in ms [default: ${defaults.timeoutMs}, max: ${MAX_TIMEOUT_MS}]
   --reset-session          Start a fresh Copilot session UUID for this (workdir, session)
   --list-models            List available Copilot models and exit
   --list-sessions          List Copilot sessions (filtered by --workdir if passed) and exit
@@ -55,21 +140,21 @@ Options:
   -h, --help               Show this help`);
 }
 
-export function parseArgs(argv: string[]): CliOptions {
+export function parseArgs(argv: string[], defaults: DirectorConfig = loadConfig()): CliOptions {
   const opts: CliOptions = {
     session: "default",
     workdir: process.cwd(),
     prompt: "",
     promptFile: "",
     stdin: false,
-    model: DEFAULT_MODEL,
-    effort: DEFAULT_EFFORT,
+    model: defaults.model,
+    effort: defaults.effort,
     allowTools: [],
     denyTools: [],
     allowPaths: [],
     addDirs: [],
     attachments: [],
-    timeoutMs: DEFAULT_TIMEOUT_MS,
+    timeoutMs: defaults.timeoutMs,
     resetSession: false,
     listModels: false,
     listSessions: false,
@@ -175,16 +260,18 @@ function readPrompt(opts: CliOptions): string {
 }
 
 export async function main(argv: string[] = process.argv.slice(2)): Promise<void> {
+  let defaults: DirectorConfig;
   let opts: CliOptions;
   try {
-    opts = parseArgs(argv);
+    defaults = loadConfig();
+    opts = parseArgs(argv, defaults);
   } catch (err) {
     console.error(`Error: ${err instanceof Error ? err.message : String(err)}`);
     process.exit(2);
   }
 
   if (opts.help) {
-    printHelp();
+    printHelp(defaults);
     process.exit(0);
   }
 
