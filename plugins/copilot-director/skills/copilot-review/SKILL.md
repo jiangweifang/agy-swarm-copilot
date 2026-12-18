@@ -9,31 +9,33 @@ description: >-
 
 # Copilot Code Review (Read-Only)
 
-Run an independent, read-only code review through `delegate_to_copilot` without
-AGY re-reading every diff line first.
+Run an independent, read-only code review via `delegate_to_copilot` without AGY
+reading the diff first.
 
 ## Rules
 
-1. **Strictly read-only**: Omit `allowTools` completely (or allow only
-   read-only git inspection if Copilot cannot read the diff; never grant
-   `"write"`). Do not edit files or apply fixes during a review command.
+1. **Strictly read-only**: Omit `allowTools` (never grant `"write"`). Do not
+   edit files or apply fixes during a review command.
 2. **Scope**:
-   - Default: review uncommitted working-tree changes (`git status` + `git diff`)
-     in the project's absolute `workdir`.
-   - If the user names a base branch/commit (e.g. `main`), instruct Copilot to
-     review the branch diff against that base ref.
-   - If there are no changes in the requested scope, report that directly.
+   - Default: uncommitted working-tree changes (`git status` + `git diff`) in
+     the absolute `workdir`.
+   - If a base branch/commit is named (e.g. `main`), instruct Copilot to review
+     the diff against that ref.
+   - If there are no changes in scope, report that directly.
 3. **MCP parameters**:
    - `session`: `<project>:reviewer` (reuse for follow-up verification passes)
    - `workdir`: absolute project path
    - `reviewKind`: `"code"`
-   - `pass`: `"initial"` (or `"revision"` / `"verification"` on later passes)
+   - `episode`: stable change id (e.g. `"feat-auth"`), shared across `initial`,
+     `revision`, `verification`, and `retry` passes
+   - `pass`: `"initial"` (or `"revision"` / `"verification"` / `"retry"`)
    - `effort`: `"high"`
-   - `timeoutMs`: `600000` for large diffs
-   - `model`: `"gpt-6-astra"` by default unless the user specifies another model
+   - `timeoutMs`: `600000` for large diffs (max `1800000`)
+   - `model`: `"gpt-6-astra"` unless the user specifies another model
+   - `author`: omit unless known with certainty
 4. **Output & triage**:
-   - Present Copilot's review findings **verbatim**—do not soften, summarize
-     away specifics, or silently act on findings unless the user asks you to
-     fix them next.
-   - If the user asks to evaluate or act on the findings afterward, log
-     decisions with `record_review_triage` using the returned `attemptId`.
+   - Present Copilot's findings **verbatim**—do not soften, summarize away
+     specifics, or silently fix them unless asked.
+   - For completed, non-empty reviews, call `record_review_triage` with the
+     returned `attemptId` when the user evaluates or acts on findings (pass
+     `findings: []` for a clean review; never call on failed/empty attempts).

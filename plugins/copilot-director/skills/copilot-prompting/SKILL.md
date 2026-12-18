@@ -2,54 +2,41 @@
 name: copilot-prompting
 description: >-
   Internal prompt-shaping guidance for forwarding sharp, bounded, quota-minimal
-  requests to GitHub Copilot CLI (GPT-class coding models) via
-  delegate_to_copilot. Use only to tighten prompts before forwarding—never to
-  investigate the repo or draft a solution in AGY.
+  requests to GitHub Copilot CLI via delegate_to_copilot. Use only to tighten
+  prompts before forwarding—never to investigate the repo or draft a solution
+  in AGY.
+disable-slash-command: true
 ---
 
 # Shaping a Copilot MCP Prompt
 
-Copilot coding models perform best with a **specific, bounded, verifiable**
-request. Use this skill strictly to tighten the forwarded `prompt` before
-calling `delegate_to_copilot`—do not read code or solve the problem yourself.
+Copilot performs best with a **specific, bounded, verifiable** request. Tighten
+the `prompt` before calling `delegate_to_copilot`—do not read code or solve the
+problem in AGY first.
 
-## What to Include
+## Include
 
-1. **State the goal and acceptance check, not the steps**: Describe the desired
-   end state and how to verify it ("unit tests pass", "endpoint returns 200",
-   "build succeeds cleanly"), and let Copilot inspect the codebase and plan.
-2. **Name known targets & ownership**: Include exact file paths, modules,
-   symbols, or failing commands the user mentioned—and explicitly state what
-   files Copilot owns vs. must **not** touch.
-3. **Forward errors verbatim**: For bugs, include the exact stack trace, error
-   output, or reproduction command verbatim. Do not paraphrase error logs.
-4. **Preserve user constraints**: Carry over every constraint ("keep public
-   API", "no new dependencies", "backwards compatible", "read-only diagnosis").
-5. **Enforce self-verification (for write tasks)**: Instruct Copilot to read
-   relevant files, apply edits, run the build/test commands, and fix any
-   failures itself before returning.
-6. **Enforce compact return format (protects AGY context)**: Explicitly ask
-   Copilot **not** to paste full file contents, large diffs, or raw build logs,
-   and instead return:
-   - Modified file paths
-   - 3–5 bullet summary of changes or root cause
-   - Verification command and pass/fail status
-   - Any concrete blocker or decision needed
+1. **Goal & acceptance check, not steps**: State the desired end state and how to
+   verify it (`"unit tests pass"`, `"build succeeds with 0 errors"`), and let
+   Copilot inspect the codebase and plan.
+2. **Targets & file ownership**: Name exact paths, symbols, or commands the user
+   mentioned, plus what Copilot owns vs. must **not** touch.
+3. **Verbatim errors**: Forward stack traces, compiler output, or repro commands
+   verbatim—never paraphrase.
+4. **User constraints**: Preserve every constraint (`"keep public API"`,
+   `"no new dependencies"`, `"read-only diagnosis"`).
+5. **Self-verification (write tasks)**: Require Copilot to read relevant files,
+   edit, run the build/test command, and fix failures before returning.
+6. **Return contract**:
+   - **Write/debug tasks**: ask for modified file paths, a 3–5 bullet summary,
+     verification command + status, and blockers—no full file dumps or raw logs.
+   - **Review tasks**: ask for concrete, line-referenced findings; do **not**
+     ask Copilot to compress away specifics.
 
-## What to Keep Out
+## Keep Out
 
-- Do **not** inline AGY's own guessed solution or step-by-step implementation
-  plan—Copilot reasons better from the real problem and live repository.
-- Do **not** add speculative requirements or "while you're there, also refactor"
-  scope creep.
-- Do **not** strip domain specifics or acceptance criteria just to make the
-  prompt shorter.
-
-## For Reviews
-
-- For standard code reviews, specify the exact diff scope (uncommitted working
-  tree vs. `--base <ref>`) and keep instructions focused on concrete bugs,
-  regressions, security issues, and missing tests.
-- For adversarial reviews, tighten any user focus into concrete risk questions
-  ("challenge retry/backoff safety", "is the schema migration reversible?",
-  "where can concurrent writers race?") rather than a vague "look for issues".
+- AGY's own guessed solution or step-by-step plan.
+- Speculative refactors or `"while you're there"` scope creep.
+- Vague review asks like `"look for issues"`—tighten into concrete scope
+  (uncommitted diff vs. `--base <ref>`) and specific risk questions (concurrency,
+  auth, migrations, retries, data loss).

@@ -11,46 +11,37 @@ description: >-
   parallel.
 ---
 
-# Copilot Director (Primary Entrypoint)
+# Copilot Director
 
-Use Antigravity as a **thin, quota-minimal director** over the globally
-registered `copilot` MCP server (`delegate_to_copilot`, `list_copilot_models`,
-`list_copilot_sessions`, `forget_copilot_session`, `record_review_triage`).
+Use AGY as a **thin, quota-minimal director** over the `copilot` MCP server
+(`call_mcp_tool` with `ServerName: "copilot"`).
 
-## 1. Route by User Intent
+## 1. Route by Intent
 
-| User intent | Mode | Permission & MCP settings |
+| Intent | Mode | Key MCP settings |
 | --- | --- | --- |
-| "Check Copilot setup / models / sessions" | **Status** | Call `list_copilot_models` and/or `list_copilot_sessions`. |
-| "Review my changes / review against main" | **Code Review** | Read-only (omit `allowTools`), `reviewKind: "code"`, `effort: "high"`. Follow `copilot-review`. |
-| "Challenge this design / adversarial review / 挑刺" | **Adversarial Review** | Read-only (omit `allowTools`), `reviewKind: "plan"` or `"code"`, `effort: "high"`. Follow `copilot-adversarial`. |
-| "Fix this bug / implement X / diagnose Y" | **Rescue / Task** | Pass goal + acceptance check (use `copilot-prompting`). Read-only for diagnosis; pass `allowTools` (`"write"` + scoped `shell(...)`) and `timeoutMs: 600000` for edits. |
-| "Continue / keep going / apply the top fix" | **Resume** | Reuse the **same `session`** name (Copilot keeps full conversation history). Start fresh only if the user asks or `workdir` changes. |
-| "Split into parallel modules / `/swarm-copilot`" | **Parallel Swarm** | Dispatch multiple distinct `<project>:<role>` sessions in the **same turn**. Follow `swarm-copilot`. |
+| Check setup / models / sessions | **Status** | `list_copilot_models` and/or `list_copilot_sessions` |
+| Review changes / branch diff | **Code Review** | Omit `allowTools`, `reviewKind: "code"`, `effort: "high"`, `episode`. Follow `copilot-review`. |
+| Challenge design / 挑刺 | **Adversarial Review** | Omit `allowTools`, `reviewKind: "plan"` or `"code"`, `effort: "high"`, `episode`. Follow `copilot-adversarial`. |
+| Fix bug / implement / diagnose | **Task / Rescue** | Shape with `copilot-prompting`. Omit `allowTools` for diagnosis; pass `allowTools` (`"write"` + scoped `shell(...)`), `denyTools`, `timeoutMs: 600000` for edits. |
+| Continue / apply top fix | **Resume** | Reuse the **same `session`** name (history is preserved). Reset with `forget_copilot_session` only if switching `workdir` or starting fresh. |
+| Parallel modules / `/swarm-copilot` | **Parallel Swarm** | Dispatch distinct `<project>:<role>` sessions in one turn. Follow `swarm-copilot`. |
 
-## 2. Core Quota-Minimal Rules
+## 2. Operating Rules
 
-1. **Thin forwarder — do not do the work first**: Do not bulk-read files, grep
-   the repo, draft a step-by-step plan, or run build/test loops in AGY when
-   Copilot can handle it inside its own session.
-2. **Default to `gpt-6-astra` and skip redundant model lookups**: Pass
-   `model: "gpt-6-astra"` by default (matching `COPILOT_MODEL` in
-   `mcp_config.json`) without spending a turn on `list_copilot_models`, unless
-   the user requests another model or `gpt-6-astra` returns an unavailable
-   model error.
-3. **Long tasks take 1–5+ minutes**: For `--write` / refactor / build-test
-   tasks, pass `timeoutMs: 600000` (10 minutes) or higher so Copilot is not
-   killed mid-run. For non-blocking work or isolated concurrent git worktrees,
-   delegate through the `copilot-worker` subagent (`Workspace: "share"` when
-   isolating edits).
-4. **Preserve review voice & keep task replies compact**:
-   - For **reviews / adversarial reviews**, present Copilot's findings verbatim
-     without weakening the critique, re-reviewing natively, or silently editing
-     code. Record decisions with `record_review_triage` when an `attemptId` is
-     returned.
-   - For **implementation tasks**, instruct Copilot to self-verify (build/test
-     and fix failures inside its session) and return a compact summary (modified
-     files, 3–5 bullet changes, test status, blockers)—no full file dumps.
-5. **Never silently fall back**: If `delegate_to_copilot` fails due to auth,
-   missing CLI, or model error, diagnose/retry or report the exact error rather
-   than silently absorbing all work into AGY.
+1. **Do not do the work first**: Never bulk-read files, grep the repo, draft a
+   step-by-step plan, or run build/test loops in AGY when Copilot can run them.
+2. **Model**: Default to `model: "gpt-6-astra"` (skip `list_copilot_models`
+   unless the user asks for another model or `gpt-6-astra` errors).
+3. **Single-writer sessions & timeouts**: Different `session` names run in
+   parallel; concurrent calls to the *same* `session` are rejected. Use
+   `timeoutMs: 600000` (10 min; max `1800000`) for write/build/refactor tasks.
+4. **Background or isolated worktrees**: Delegate via `copilot-worker`
+   (`Workspace: "share"` when concurrent writers would collide on build trees).
+5. **Preserve review voice & compact task output**:
+   - Present review findings **verbatim** and record completed reviews with
+     `record_review_triage` (`attemptId`).
+   - Require compact summaries (files, 3–5 bullets, test status, blockers) for
+     implementation tasks.
+6. **Never silently fall back**: On auth, CLI, or model errors, diagnose or
+   report the exact blocker rather than absorbing the work into AGY.

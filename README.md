@@ -37,12 +37,14 @@ agy-copilot-patch/
         │   └── AGENTS.md                  # 极简常驻路由规则
         ├── agents/
         │   └── copilot-worker.md          # 薄转发子代理（支持 Workspace:"share" 隔离并发）
+        ├── scripts/
+        │   └── copilot-run.mjs            # 原生 Swarm worker 用的零依赖 Copilot CLI 封装器
         └── skills/
             ├── copilot/SKILL.md           # 自然语言主入口（审代码 / 对抗评审 / 救援 / 并发）
-            ├── copilot-prompting/SKILL.md # 提示词塑形（给目标不给步骤、原样报错、精简回传）
+            ├── copilot-prompting/SKILL.md # 提示词塑形（disable-slash-command: true）
             ├── copilot-review/SKILL.md    # /copilot-review（只读 diff 审查，原样输出 + triage）
             ├── copilot-adversarial/SKILL.md # /copilot-adversarial（只读对抗式设计挑刺）
-            └── swarm-copilot/SKILL.md     # /swarm-copilot（AGY 省额度多 Session 并发协作）
+            └── swarm-copilot/SKILL.md     # /swarm-copilot（完整对齐原生 /swarm：plan.json + monitor + Copilot CLI）
 ```
 
 ---
@@ -91,7 +93,7 @@ chmod +x scripts/install.sh
 | 自然语言委托 | 直接说：“让 Copilot 审一下这次改动”、“把这个 bug 丢给 Copilot 修”、“找 Copilot 给个第二意见” |
 | 只读代码审查 | `/copilot-review`（原样呈现 Copilot 审查意见，不弱化、不私自改代码） |
 | 对抗式设计评审 | `/copilot-adversarial`（专查隐含假设、并发、权限、回滚与数据丢失风险） |
-| 多模块并发开发 | `/swarm-copilot`（按不重叠文件所有权同轮并发多个 Copilot session，内部自测闭环） |
+| 多模块并发开发 | `/swarm-copilot`（启动原生 Swarm：`plan.json` + `monitor` + 并发 Copilot CLI worker，不替换原生 `/swarm`） |
 | 续跑上次任务 | 说“继续 / 应用第一个修复”即可自动复用原 `session` 上下文 |
 
 详细迁移步骤与排错指南见 [docs/migration-guide.md](docs/migration-guide.md)。
