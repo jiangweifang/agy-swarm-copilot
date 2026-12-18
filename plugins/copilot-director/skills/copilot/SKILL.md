@@ -6,8 +6,8 @@ description: >-
   @github/copilot-sdk runner (scripts/copilot-run.mjs) while minimizing
   Antigravity (AGY) quota usage. Activate whenever the user says "use Copilot",
   "ask Copilot", "review with Copilot", "adversarial review with Copilot",
-  "second opinion from Copilot", "delegate to Copilot", "让 Copilot 审",
-  "丢给 Copilot 修", "让 Copilot 做", or wants Copilot to handle work directly.
+  "second opinion from Copilot", "delegate to Copilot", "have Copilot fix this",
+  or otherwise wants Copilot to handle work directly.
 ---
 
 # Copilot Director (Zero-MCP `@github/copilot-sdk`)
@@ -23,7 +23,7 @@ Use AGY as a **thin, quota-minimal director** over `scripts/copilot-run.mjs` (ba
 | --- | --- | --- |
 | Check models / sessions | **Status** | `--list-models` or `--list-sessions` |
 | Review changes / branch diff | **Code Review (Read-Only)** | **Omit `--allow-tool`**, `--session "<project>:review"`, `--effort high`. Present findings **verbatim**. |
-| Challenge design / 挑刺 | **Adversarial Review (Read-Only)** | **Omit `--allow-tool`**, `--session "<project>:adversarial"`, `--effort high`. Probe assumptions, edge cases, concurrency, auth, rollback, and failure modes. Present findings **verbatim**. |
+| Challenge or critique design | **Adversarial Review (Read-Only)** | **Omit `--allow-tool`**, `--session "<project>:adversarial"`, `--effort high`. Probe assumptions, edge cases, concurrency, auth, rollback, and failure modes. Present findings **verbatim**. |
 | Fix bug / implement / diagnose | **Bounded Task / Rescue** | Write prompt (goal, owned/off-limits paths, verbatim errors, acceptance checks) to a temp file and pass `--prompt-file "<prompt.txt>"`. Omit `--allow-tool` for diagnosis; pass `--allow-tool write`, scoped `--allow-tool "shell(<cmd>:*)"`, optional `--allow-path "<dir>"`, `--timeout-ms 600000`, and optional `--attachment <path>` for edits. |
 | Continue / apply top fix | **Resume** | Reuse the **same `--session`** name (history is persisted per `workdir`). Pass `--reset-session` or `--forget-session <name>` when switching `workdir` or starting fresh. |
 | Parallel modules / `/swarm-copilot` | **Parallel Swarm** | Follow `swarm-copilot` (native Swarm with `--allow-path` per writer). |
