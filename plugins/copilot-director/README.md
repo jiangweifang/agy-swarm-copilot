@@ -6,7 +6,7 @@ A minimal, **zero-MCP** Antigravity plugin powered directly by the official **`@
 
 Keep **Antigravity (AGY)** as a lightweight, quota-minimal director while offloading heavy codebase reading, implementation, build/test loops, debugging, and independent code/design reviews to **GitHub Copilot**.
 
-- **Zero MCP overhead**: Calls `@github/copilot-sdk` directly via `scripts/copilot-run.mjs` -> `dist/cli-runner.js` (no third-party `copilot-mcp` server or `mcp_config.json` entry required).
+- **Zero MCP overhead**: Calls `@github/copilot-sdk` directly via `scripts/copilot-run.mjs` -> `dist/cli-runner.js` (no external MCP server or `mcp_config.json` entry required).
 - **Runtime `--allow-path` hard-isolation**: Writer workers can be constrained to owned directories at runtime; read-only reviews/verifiers omit `--allow-tool` and cannot mutate files.
 - **Portable**: Contains no machine-specific paths.
 

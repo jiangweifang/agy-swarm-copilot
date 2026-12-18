@@ -6,7 +6,7 @@ Antigravity（AGY）轻量补丁与插件包：让 **Antigravity 作为极简、
 
 ## 核心特性（v2 零 MCP 架构）
 
-1. **零 MCP 依赖**：不再需要克隆、编译或注册第三方 `unveroleone/copilot-mcp`，也不再污染全局 `mcp_config.json`。单一 CLI 运行器 `scripts/copilot-run.mjs`（-> `dist/cli-runner.js`）直接封装 `@github/copilot-sdk`（内置官方 Copilot 运行时）。
+1. **零 MCP 依赖**：不再需要配置或维护外部 MCP 服务，也不污染全局 `mcp_config.json`。单一 CLI 运行器 `scripts/copilot-run.mjs`（-> `dist/cli-runner.js`）直接封装 `@github/copilot-sdk`（内置官方 Copilot 运行时）。
 2. **双模式统一入口**：
    - **`/copilot`（轻量直连模式）**：单轮任务、只读代码审查、只读对抗式评审、有界修复与 Session 续跑（`createSession` / `resumeSession`）。
    - **`/swarm-copilot`（原生 `/swarm` 对齐模式）**：完整使用原生 `swarm`、`swarm_pane`、`swarm_monitor`、`workspace: "share"`，每个 Worker 通过 `copilot-run.mjs` 调用 Copilot。
