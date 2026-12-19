@@ -1,13 +1,13 @@
 # Copilot Director (`copilot-director` v2.0.0)
 
-A minimal, **zero-MCP** Antigravity plugin powered directly by the official **`@github/copilot-sdk` (`^1.0.34`)**, providing both lightweight direct Copilot delegation (`/copilot`) and native `/swarm`-parity orchestration (`/swarm-copilot`) with runtime `--allow-path` write hard-isolation.
+A **zero-MCP** Antigravity plugin powered by the official **`@github/copilot-sdk` (`^1.0.34`)**. Use `/copilot` for direct delegation or `/swarm_copilot` for Copilot workers on the native Swarm board. Native `/swarm` stays independent.
 
 ## Design Goal
 
 Keep **Antigravity (AGY)** as a lightweight, quota-minimal director while offloading heavy codebase reading, implementation, build/test loops, debugging, and independent code/design reviews to **GitHub Copilot**.
 
 - **Zero MCP overhead**: Calls `@github/copilot-sdk` directly via `scripts/copilot-run.mjs` -> `dist/cli-runner.js` (no external MCP server or `mcp_config.json` entry required).
-- **Runtime `--allow-path` hard-isolation**: Writer workers can be constrained to owned directories at runtime; read-only reviews/verifiers omit `--allow-tool` and cannot mutate files.
+- **Scoped permissions**: `--allow-path` restricts file write requests, not shell side effects. Read-only inspection omits `--allow-tool`. Independent test runs grant only the required test command prefixes.
 - **Portable**: Contains no machine-specific paths.
 
 ## Bundled Components
@@ -15,11 +15,23 @@ Keep **Antigravity (AGY)** as a lightweight, quota-minimal director while offloa
 - **Rule** (`rules/AGENTS.md`): Concise routing rule so AGY delegates cleanly without absorbing Copilot's work.
 - **Skills**:
   - `copilot` (`/copilot`): Lightweight direct entrypoint for status (`--list-models`, `--list-sessions`), read-only code review, adversarial design review, bounded implementation (`--allow-tool write`, `--allow-path`), and session resume.
-  - `swarm-copilot` (`/swarm-copilot`): Full native-`/swarm` parity coordinator (`swarm`, `swarm_wait`, `read_board`, `swarm_pane` `plan.json` + screenshots, `swarm_monitor`, `workspace: "share"` landing, `[done]` closeout) where every worker executes Copilot via `scripts/copilot-run.mjs` with `--allow-path` isolation.
+  - [swarm_copilot](skills/swarm_copilot/SKILL.md) (`/swarm_copilot` or an explicit Copilot swarm request): Native board coordination with [worker briefs](skills/swarm_copilot/references/worker-briefs.md) loaded on demand by the coordinator, not a separate command.
 - **SDK CLI Engine** (`src/` -> `dist/cli-runner.js`, launched by `scripts/copilot-run.mjs`):
   - Persistent session mapping in `~/.gemini/copilot-director/sessions.json`
   - Permission handler (`src/permissions.ts`) enforcing read-only mode, `--allow-path` directory isolation, and destructive shell deny rules
   - Timeout/abort handling and file attachment support (`--attachment`).
+
+## How the swarm works
+
+The coordinator uses the native `swarm` tool and board without reading
+host installation files. It assigns independent slices, isolates concurrent
+authors, hands off by board sequence and lands changes before retiring
+workers. Use the available native monitor and narrator; when `swarm_pane`
+replaces the narrator, add one only on request.
+
+Technical members run Copilot in separate sessions. Verifiers start
+read-only, independently run explicitly authorized checks on the actual
+revision and report defects to the author without receiving the write tool.
 
 ## Prerequisites on Any Machine
 

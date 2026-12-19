@@ -26,7 +26,7 @@ Use AGY as a **thin, quota-minimal director** over `scripts/copilot-run.mjs` (ba
 | Challenge or critique design | **Adversarial Review (Read-Only)** | **Omit `--allow-tool`**, `--session "<project>:adversarial"`. Probe assumptions, edge cases, concurrency, auth, rollback, and failure modes. Present findings **verbatim**. |
 | Fix bug / implement / diagnose | **Bounded Task / Rescue** | Write prompt (goal, owned/off-limits paths, verbatim errors, acceptance checks) to a temp file and pass `--prompt-file "<prompt.txt>"`. Omit `--allow-tool` for diagnosis; pass `--allow-tool write`, scoped `--allow-tool "shell(<cmd>:*)"`, optional `--allow-path "<dir>"`, `--timeout-ms 600000`, and optional `--attachment <path>` for edits. |
 | Continue / apply top fix | **Resume** | Reuse the **same `--session`** name (history is persisted per `workdir`). Pass `--reset-session` or `--forget-session <name>` when switching `workdir` or starting fresh. |
-| Parallel modules / `/swarm-copilot` | **Parallel Swarm** | Follow `swarm-copilot` (native Swarm with `--allow-path` per writer). |
+| `/swarm_copilot` or an explicit Copilot swarm request | **Parallel Swarm** | Hand off to `swarm_copilot`. Leave `/swarm` and generic parallel requests alone. |
 
 ## 2. Operating Rules
 

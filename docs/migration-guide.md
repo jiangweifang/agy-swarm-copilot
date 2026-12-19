@@ -10,12 +10,20 @@
 Antigravity 桌面端 / IDE / VS Code / agy CLI
    └─ 插件层：~/.gemini/config/plugins/copilot-director/ (2 skills, 1 rule, 0 MCP)
        ├─ /copilot        ─▶ scripts/copilot-run.mjs ─▶ dist/cli-runner.js
-       └─ /swarm-copilot  ─▶ 原生 Swarm Worker ─────────▶ scripts/copilot-run.mjs
+       └─ /swarm_copilot  ─▶ 原生 Swarm 技术 Worker ───▶ scripts/copilot-run.mjs
                                                             └─▶ @github/copilot-sdk@1.x
                                                                     └─▶ 内置官方 Copilot CLI 运行时
 ```
 
 ---
+
+### 已有 Copilot Director 的命令迁移
+
+`/swarm-copilot` 已改名为 `/swarm_copilot`，不保留旧命令别名。请更新快捷提示和工作流中的旧拼写。`/copilot`、原生 `/swarm`、明确要求 Copilot 蜂群的自然语言入口及已有 Copilot 会话均保留。
+
+手动覆盖安装时，先备份并移出插件技能目录下使用旧命令名的文件夹，避免两个入口同时出现。同步更新 `plugin.json`、`rules/AGENTS.md`、`skills/copilot/SKILL.md` 和整个 `skills/swarm_copilot/`，包括 `references/worker-briefs.md`。该参考文件只供协调者组装任务，不是独立技能。此次命令迁移无需改动 SDK、MCP 或登录配置。
+
+按下方步骤校验后新开对话，检查 `/` 补全只显示新拼写，且 `/copilot`、`/swarm` 仍可用。协调技能直接使用原生 Swarm 看板，技术工作交给 Copilot；验证者默认只读，可以独立运行明确获准的测试，不代替作者修改产品代码。
 
 ## 二、手动安装步骤（如不使用一键脚本）
 
@@ -57,6 +65,7 @@ node "$env:USERPROFILE\.gemini\config\plugins\copilot-director\scripts\copilot-r
 
 | 现象 / 报错 | 原因与处理 |
 | --- | --- |
+| `/swarm_copilot` 提示缺少原生 `swarm` 工具 | 确认当前宿主提供并启用了原生 Swarm。无需复制内置技能或配置内置文件路径。 |
 | 认证失败 / 未登录 | 运行 `copilot login` 完成 GitHub Copilot 授权，并确认已在 `https://github.com/settings/copilot` 开启 CLI 访问。 |
 | `Cannot find module .../dist/cli-runner.js` | 未执行构建或未同步 `dist/` / `node_modules/`；在 `plugins/copilot-director` 运行 `npm install && npm run build`，并重新运行 `install.ps1` / `install.sh`。 |
 | 默认模型不可用 | 使用 `--list-models` 查看账号可用模型，通过 `--model <name>` 或环境变量 `COPILOT_MODEL` 指定。 |

@@ -9,8 +9,8 @@ Antigravity（AGY）轻量补丁与插件包：让 **Antigravity 作为极简、
 1. **零 MCP 依赖**：不再需要配置或维护外部 MCP 服务，也不污染全局 `mcp_config.json`。单一 CLI 运行器 `scripts/copilot-run.mjs`（-> `dist/cli-runner.js`）直接封装 `@github/copilot-sdk`（内置官方 Copilot 运行时）。
 2. **双模式统一入口**：
    - **`/copilot`（轻量直连模式）**：单轮任务、只读代码审查、只读对抗式评审、有界修复与 Session 续跑（`createSession` / `resumeSession`）。
-   - **`/swarm-copilot`（原生 `/swarm` 对齐模式）**：完整使用原生 `swarm`、`swarm_pane`、`swarm_monitor`、`workspace: "share"`，每个 Worker 通过 `copilot-run.mjs` 调用 Copilot。
-3. **运行时 `--allow-path` 目录硬隔离**：写权限 Worker 可通过 `--allow-path "<owned-dir>"` 在 `onPermissionRequest` 运行时强制限制写入范围；只读审查/验证省略 `--allow-tool` 即可硬拦截一切文件写入与破坏性 Shell 命令。
+   - **`/swarm_copilot`（Copilot 蜂群）**：沿用原生 `/swarm` 的看板和角色分工，通过 Copilot 执行开发、测试与独立验证。
+3. **运行时权限控制**：`--allow-path "<owned-dir>"` 限制文件写入请求，不是 Shell 沙箱。只读审查省略 `--allow-tool`；独立验证需要跑测试时，只授权必要的测试命令前缀，不授权源码写入工具。
 4. **极致节省 AGY 额度**：禁止 AGY 在本地大面积读代码、写万字方案、反复跑构建测试；重活与修复闭环全部交给 Copilot，只回传极简结构化摘要。
 
 ---
@@ -43,7 +43,10 @@ agy-copilot-patch/
         │   └── copilot-run.mjs            # 极简启动器（调用 dist/cli-runner.js）
         └── skills/
             ├── copilot/SKILL.md           # /copilot 直连入口（状态/代码审查/对抗评审/修复/续跑）
-            └── swarm-copilot/SKILL.md     # /swarm-copilot（原生 /swarm 对齐 + --allow-path 隔离）
+            └── swarm_copilot/
+                ├── SKILL.md               # /swarm_copilot：原生看板调度与验收
+                └── references/
+                    └── worker-briefs.md   # 协调者按需读取的任务模板，不注册新命令
 ```
 
 ---
@@ -88,7 +91,13 @@ chmod +x scripts/install.sh
 | 场景 | 触发方式 |
 | --- | --- |
 | 自然语言委托 / 审查 / 挑刺 | `/copilot` 或直接说：“让 Copilot 审一下这次改动”、“找 Copilot 做对抗评审”、“把这个 bug 丢给 Copilot 修” |
-| 多模块并发开发 | `/swarm-copilot`（启动原生 Swarm：`plan.json` + `monitor` + `--allow-path` 隔离的 Copilot Worker，不替换原生 `/swarm`） |
+| 多模块并发开发 | `/swarm_copilot` 或明确说“用 Copilot 蜂群并行开发”。普通 `/swarm` 仍使用原生流程。 |
 | 续跑上次任务 | 复用同一 `--session` 自动恢复上下文；或使用 `--reset-session` / `--forget-session <name>` 重置 |
+
+### Copilot 蜂群如何分工
+
+- 直接使用宿主的 `swarm` 工具和消息板，不依赖内置技能的磁盘路径。按任务独立性分工，并行写入优先隔离工作区，先落地再释放。
+- 有 `swarm_monitor` 就启用监控。使用 `swarm_pane` 时默认不再加旁白；没有 pane 时，按原版启用可用的 `swarm_narrator`。这些辅助角色不转交给 Copilot。
+- 技术成员各用独立的 Copilot 会话，约每 2–4 名作者配一名验证者。验证者默认只读，明确授权后独立跑测试，向作者报告失败而不代修。未运行的检查不算通过。
 
 详细迁移步骤与排错指南见 [docs/migration-guide.md](docs/migration-guide.md)。

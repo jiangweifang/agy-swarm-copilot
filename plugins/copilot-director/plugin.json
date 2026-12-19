@@ -2,10 +2,10 @@
   "name": "copilot-director",
   "displayName": "Copilot Director",
   "version": "2.0.0",
-  "description": "Use Antigravity as a lightweight quota-minimal director over the official @github/copilot-sdk (zero-MCP) for read-only code review, adversarial design review, bounded implementation, and native /swarm-parity multi-worker Copilot execution.",
+  "description": "Use Antigravity as a lightweight director over the official @github/copilot-sdk (zero-MCP) for read-only review, adversarial design review, bounded implementation, and Copilot execution on the native Swarm board.",
   "suggestedPrompts": [
     "Review my uncommitted changes with Copilot",
     "Run an adversarial design review with Copilot on this approach",
-    "/swarm-copilot split this task across parallel Copilot sessions"
+    "/swarm_copilot split this task across parallel Copilot sessions"
   ]
 }
