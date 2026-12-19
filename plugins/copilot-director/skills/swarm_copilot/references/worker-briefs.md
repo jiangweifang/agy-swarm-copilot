@@ -29,29 +29,44 @@ sharing the parent's Copilot session.
 Omit `--model` and `--effort` unless the user specifies Copilot settings or an
 approved recovery requires them. For supplied images add `--attachment "<path>"`.
 
-### Base command (read-only until granted specific tools)
+### Pick the command by role
+
+For an implementation request, put the **complete author command** below in
+the brief, replacing the example paths and tool grants. Do not send the
+read-only command to a writer. Include `--swarm-review` on **every verifier
+turn**. For research without a verdict, omit `--swarm-review`.
+
+### Verifier command (read-only by default)
 
 Windows PowerShell:
 
 ```powershell
 node "$env:USERPROFILE\.gemini\config\plugins\copilot-director\scripts\copilot-run.mjs" `
-  --session "<swarm-id>:<member>" --workdir "<worker cwd>" --prompt-file "<prompt.txt>"
+  --session "<swarm-id>:<member>" --workdir "<worker cwd>" --prompt-file "<prompt.txt>" --swarm-review --quiet
 ```
 
 macOS / Linux:
 
 ```bash
 node "$HOME/.gemini/config/plugins/copilot-director/scripts/copilot-run.mjs" \
-  --session "<swarm-id>:<member>" --workdir "<worker cwd>" --prompt-file "<prompt.txt>"
+  --session "<swarm-id>:<member>" --workdir "<worker cwd>" --prompt-file "<prompt.txt>" --swarm-review --quiet
 ```
 
-### Author additions
+### Author command (implementation)
 
-Append only the needed arguments to the same command. For example, for a
-writer owning `src/parser` and `tests/parser` with an approved `npm test`:
+For example, for a writer owning `src/parser` and `tests/parser` with an
+approved `npm test`:
 
-```text
---allow-tool write --allow-path "src/parser" --allow-path "tests/parser" --allow-tool "shell(npm test:*)"
+```powershell
+node "$env:USERPROFILE\.gemini\config\plugins\copilot-director\scripts\copilot-run.mjs" `
+  --session "<swarm-id>:<member>" --workdir "<worker cwd>" --prompt-file "<prompt.txt>" `
+  --allow-tool write --allow-path "src/parser" --allow-path "tests/parser" --allow-tool "shell(npm test:*)"
+```
+
+```bash
+node "$HOME/.gemini/config/plugins/copilot-director/scripts/copilot-run.mjs" \
+  --session "<swarm-id>:<member>" --workdir "<worker cwd>" --prompt-file "<prompt.txt>" \
+  --allow-tool write --allow-path "src/parser" --allow-path "tests/parser" --allow-tool "shell(npm test:*)"
 ```
 
 Replace the example with actual owned paths and approved command prefixes.
@@ -60,11 +75,14 @@ not arbitrary shell effects. Never grant a blanket shell or interpreter.
 Specify any authorized local commit or landing commands separately and only
 for the assigned owner. If permissions are insufficient, report the blocker.
 
-> Have Copilot implement the slice, inspect the resulting diff and run
+> Have Copilot edit the assigned files now, inspect the resulting diff and run
 > `<targeted, dependent and integration checks>`. Return the revision or
 > identifiable diff, paths, each command with its exit code and observed
-> result, plus anything not run. For isolated work, include the verified
-> local commit. After feedback, fix in the same session and rerun the full
+> result, plus anything not run. For `inherit`, leave the edits in the
+> target checkout without staging or committing unless explicitly requested.
+> Show `git status --short -- <owned paths>` and `git diff -- <owned paths>`;
+> check new files separately. For isolated work, include the verified local
+> commit and branch. After feedback, fix in the same session and rerun the full
 > agreed suite. For landing, check the target base, preserve unrelated work
 > and report the integrated revision and fresh combined test results.
 
@@ -76,7 +94,15 @@ Skip screenshots for nonvisual work.
 
 ### Independent verification
 
-Start with the base command and no `--allow-tool`. For independent tests
+In the Copilot prompt, specify standalone `git status`, `git diff`, `git log`
+or `git show` commands. For large changes use `git diff <base>..<commit> -- <path>`
+or `git show <commit>:<path>`. Prefer one command per call. If a pipeline
+is refused, split the diff by path instead of retrying the same command
+or broadening permissions. For inherited edits inspect the working tree,
+not just `HEAD`. For isolated edits inspect the actual commit, not the
+unmodified target checkout.
+
+Start with the verifier command and no `--allow-tool`. For independent tests
 use the verifier's **own** Copilot session. Only when explicitly authorized,
 append the approved test command prefixes. For example, if `npm test` is
 authorized for this project:
@@ -92,13 +118,25 @@ explicit read-only requests. If a required check is unavailable or not
 authorized, report it as blocked, not independently verified.
 
 > Derive checks from `<requirements>` independently of the author's list.
-> Inspect `<revision>` and its dependents. Confirm your workspace contains
-> the change before testing; if it does not, coordinate access or wait for
-> landing. Through Copilot, exercise the affected behavior as a user would,
+> Inspect `<revision>` and its dependents. Review each ready slice separately.
+> For a pre-landing review, judge the diff now; leave combined tests for a
+> separate post-landing turn. Before running tests confirm the workspace
+> contains the change. Through Copilot, exercise the affected behavior,
 > run the relevant suites and check interfaces, failure cases, boundaries
 > and cross-slice interactions. Send actionable failures with evidence to
 > each owning author by name. Do not fix product code. After fixes, rerun
 > the required checks against the updated revision and report actual results.
+
+Include this dispatch rule in **every verifier brief**. On completion, read
+the last `SwarmReview:` line and process exit code, including nonzero exits.
+If output is truncated, read the full task log. **Post the result before
+starting another slice or waiting.** Do not ask the user to relay findings.
+
+| Result | Required board action |
+| --- | --- |
+| `DEFECTS_FOUND` (3) | Immediately `post_message` to the owning `@author` with `#seq`, revision, actionable findings and expected checks. Request a fix and re-review. This is not a runner failure. |
+| `PASS` (0) | Notify the next peer or `@coordinator` for landing or final acceptance, with revision and evidence. |
+| `BLOCKED` (4), inconsistent or missing result, or execution error | Notify `@coordinator [blocked]` with the affected slice, evidence and missing prerequisite. Never infer a pass. |
 
 ## Evidence for native board replies
 
@@ -108,6 +146,7 @@ and actual evidence, not a generic success message:
 
 - Author to reviewer: `@verifier check #<brief> <revision>, <paths>, <command>, exit <code>, <result>, <gaps>`.
 - Verifier to owner: `@parser #<result> fails <case> on <revision>: <command>, exit <code>, <observed vs expected>`.
+- Verifier to coordinator before integrated tests: `@coordinator ready to land #<result> <branch> <commit>; notify me after landing`.
 - Blocker: `@coordinator [blocked] #<brief> <step, error without secrets, needed decision>`.
 - Final handoff: `@coordinator [done] <revision, outcome, evidence refs, review scope>`.
 

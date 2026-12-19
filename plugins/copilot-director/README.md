@@ -24,14 +24,22 @@ Keep **Antigravity (AGY)** as a lightweight, quota-minimal director while offloa
 ## How the swarm works
 
 The coordinator uses the native `swarm` tool and board without reading
-host installation files. It assigns independent slices, isolates concurrent
-authors, hands off by board sequence and lands changes before retiring
-workers. Use the available native monitor and narrator; when `swarm_pane`
+host installation files. Authors default to `inherit` and edit disjoint
+files directly in the target checkout without staging or committing unless
+requested. Reserve isolated workspaces for explicit isolation or unavoidable
+lock conflicts. Land verified changes in the target before retiring workers.
+Use the available native monitor and narrator; when `swarm_pane`
 replaces the narrator, add one only on request.
 
 Technical members run Copilot in separate sessions. Verifiers start
 read-only, independently run explicitly authorized checks on the actual
 revision and report defects to the author without receiving the write tool.
+
+Each verifier invocation uses `--swarm-review --quiet`. The final
+`SwarmReview:` line distinguishes `PASS` (exit 0), `DEFECTS_FOUND` (3, send
+findings to the author immediately), and `BLOCKED` (4, including an unclear
+verdict). The native worker posts to the board, not the SDK. Ordinary
+`/copilot` calls do not use this flag and retain their existing exit codes.
 
 ## Prerequisites on Any Machine
 

@@ -28,16 +28,21 @@ features and tell the user about any resulting limits.
    author, including its research and tests. Keep tightly coupled work with
    one author, even for a small task. Do not cap the team at a fixed size or
    start a separate scouting phase unless the split depends on it.
-2. Agree shared interfaces and disjoint write sets before launching. Use
-   `workspace:"inherit"` for readers, verifiers and a sole author.
-   Give concurrent authors editing or building in parallel their own
-   `"share"` workspaces unless the host directs otherwise;
-   use `"branch"` for a separate clone when needed. Check the actual base and
-   tell authors about prerequisites not present there. If isolation fails,
-   use `inherit` only for disjoint, lock-free work; otherwise serialize or
-   report the blocker. Never have two workers own the same edit.
+2. Identify the user's target checkout and agree on disjoint write sets.
+   **Default to `workspace:"inherit"`**, including parallel authors editing
+   different files. Keep changes visible there. Serialize conflicting builds
+   and Git operations; give overlapping edits to a single owner. Do not
+   create commits just to hand off work in the target checkout.
+   Use `"share"` only for actual concurrent lock conflicts that cannot be
+   serialized or when isolation is requested (`"branch"` for a separate
+   clone). Check the base and name an integration owner in the target
+   checkout. Tell the user which changes will be isolated and when they
+   will appear. If isolation fails, serialize safely or report the blocker.
 3. When composing technical briefs, read [worker briefs](./references/worker-briefs.md).
    Use `swarm{action:"add", name:"parser", workspace:"inherit", brief:"..."}`.
+   For implementation, assign an author **now** with a complete write-enabled
+   command, not a read-only investigation or plan. Keep review-only requests
+   read-only.
    Use unique, short lowercase role names, not `all` or `coordinator`. Omit `model` to
    inherit the AGY model unless the user or host specifies otherwise. This
    does not select the Copilot SDK model.
@@ -45,6 +50,11 @@ features and tell the user about any resulting limits.
    to plan independent checks. For one author, add a verifier if requested or
    independent review is warranted. Assign each verifier a contract, not just
    the authors' test lists. Name the handoff recipient in every brief.
+   Include the `--swarm-review --quiet` command and its exit-to-board
+   dispatch table from the brief adapter. Require a post for each completed
+   review before the verifier takes another slice.
+   For isolated work, require the verifier to notify `@coordinator` as
+   soon as a slice is ready to land, **before** waiting for combined tests.
 5. If `swarm_monitor` is available, add `monitor` even for one author. Tell
    it to load `swarm_monitor` and only intervene on stalls. If `swarm_narrator`
    is available, add `narrator` in the same turn to load it and maintain the
@@ -147,22 +157,32 @@ Check for orphaned helpers and preserve their work before cleanup.
 
 1. **Authors run checks through Copilot.** Require the actual change identifier,
    commands, exit codes, results and missing coverage. A successful runner
-   exit alone is not a passing test. Isolated authors commit verified work
-   locally and identify its base and commit before handoff.
+   exit alone is not a passing test. For requested edits require a real diff
+   or new file in the assigned checkout, not just a read, plan or test log.
+   If no change was made, resume the author with the missing requirement
+   or report the blocker. Isolated authors commit verified work locally
+   and identify its base and commit before handoff.
 2. **Verifiers check independently through Copilot.** Start read-only.
    Inspect the actual diff, dependents, interfaces, boundaries and failures.
    Exercise user flows and run independently authorized tests on the changed
    revision, including cross-slice regressions. If that revision is not
-   visible, arrange access or wait for landing. Batch defects by owner with
-   `#seq` citations; authors fix, verifiers rerun the agreed suite after each
-   batch. Never edit product code. If tests are not authorized, request
+   visible, arrange access or wait for landing. On `DEFECTS_FOUND` (exit 3)
+   immediately post each owner's findings by name with `#seq` citations.
+   Do not wait for unrelated reviews. The author resumes its write-enabled
+   Copilot session, fixes the defects, reruns checks and returns the updated
+   change to the verifier. The verifier rechecks it without editing code.
+   `BLOCKED` (exit 4) requires coordinator action, not sign-off.
+   If tests are not authorized, request
    author evidence and identify any blocked independent checks explicitly.
    With no verifier, judge author evidence against every acceptance criterion.
-3. Have an authorized Copilot author integrate ready changes into the target
-   workspace without overwriting unrelated changes. Serialize landing and
-   request combined regression checks on the **final** revision. Never push
-   unless requested. Missing evidence, unresolved failures or unlanded work
-   mean the swarm is not done.
+3. Check `inherit` changes directly in the target checkout (including new
+   files). For each approved isolated change, dispatch the integration owner
+   **in the target checkout** to land it via Copilot, one at a time. A local
+   commit in a worker checkout is not delivery. Preserve unrelated work;
+   report conflicts or missing authorization with the branch and commit.
+   Confirm the actual diff or landed commits there, then request combined
+   checks on that state. Never push unless requested. Do not close while
+   changes are missing or checks are unresolved.
 4. Have owners remove their scratch files. Confirm landing before `kill`:
    it permanently removes isolated workspaces. Retire finished task workers
    and remaining task helpers, keeping monitor and narrator unless the user

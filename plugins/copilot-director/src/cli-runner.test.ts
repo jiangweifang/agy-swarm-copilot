@@ -1,8 +1,9 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
-import { loadConfig, parseArgs } from "./cli-runner.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { loadConfig, main, parseArgs, swarmReviewVerdict } from "./cli-runner.js";
+import * as engine from "./engine.js";
 
 const tempDirs: string[] = [];
 
@@ -19,6 +20,51 @@ afterEach(() => {
       rmSync(dir, { recursive: true, force: true });
     }
   }
+});
+
+describe("swarm review", () => {
+  it("recognizes both logged review formats even when later sections say PASS", () => {
+    for (const heading of ["# Summary verdict: **DEFECTS_FOUND**", "# Summary verdict: DEFECTS_FOUND"]) {
+      expect(swarmReviewVerdict(`${heading}\r\n\r\n### Other checks — PASS`)).toBe("DEFECTS_FOUND");
+    }
+    expect(swarmReviewVerdict("Verdict: PASS\nTests passed.")).toBe("PASS");
+  });
+
+  it("blocks missing, ambiguous, or incomplete verdicts", () => {
+    for (const report of ["", "No issues mentioned", "Verdict: PASS except one issue", "Verdict: PASS\nVerdict: DEFECTS_FOUND"]) {
+      expect(swarmReviewVerdict(report)).toBe("BLOCKED");
+    }
+  });
+
+  it("rejects writer grants in swarm review mode but allows scoped test commands", () => {
+    for (const tool of ["write", "shell", "shell(*)", "shell(powershell:*)", "shell(git:*)"]) {
+      expect(() => parseArgs(["--allow-tool", tool, "--swarm-review"])).toThrow(/write/i);
+    }
+    expect(parseArgs(["--swarm-review", "--allow-tool", "shell(npm test:*)"]).swarmReview).toBe(true);
+  });
+
+  it.each([
+    ["# Summary verdict: **DEFECTS_FOUND**\nP1: missing validation", "DEFECTS_FOUND", 3],
+    ["Review incomplete", "BLOCKED", 4],
+    ["Verdict: PASS\nConfirmed", "PASS", 0],
+  ] as const)("routes the completed review %s to the right exit code", async (finalText, verdict, code) => {
+    const previousExit = process.exitCode;
+    const run = vi.spyOn(engine, "runTurn").mockResolvedValue({
+      finalText, sessionId: "test", workdir: process.cwd(), model: "test",
+      timedOut: false, aborted: false, sessionError: null, filesModified: [],
+    });
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      await main(["--swarm-review", "--prompt", "Review the change"]);
+      expect(run).toHaveBeenCalledWith(expect.objectContaining({ swarmReview: true, allowTools: [] }));
+      expect(log).toHaveBeenCalledWith(`Exit: ${code}`);
+      expect(log).toHaveBeenLastCalledWith(`SwarmReview: ${verdict}`);
+      expect(process.exitCode).toBe(code);
+    } finally {
+      process.exitCode = previousExit;
+      vi.restoreAllMocks();
+    }
+  });
 });
 
 describe("loadConfig & parseArgs", () => {

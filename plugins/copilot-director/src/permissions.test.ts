@@ -109,6 +109,36 @@ describe("createPermissionPolicy - read-only mode", () => {
     );
     expect(mcpRes).toMatchObject({ kind: "reject" });
   });
+
+  it("supports bounded review of a commit without permitting arbitrary pipelines or chains", async () => {
+    const policy = createPermissionPolicy({ workdir, swarmReview: true });
+    const diff = "git --no-pager diff bcf3429..3166f59664f4e614e57d52714953ae7c889aeb9a";
+    const show = "git --no-pager show --stat 3166f59";
+    for (const cmd of [diff, show, `${show} && git rev-parse HEAD`, "git rev-parse HEAD"]) {
+      expect(await policy.handler(makeShellReq(cmd), invocation)).toEqual({ kind: "approve-once" });
+    }
+    for (const args of ["-First 340", "-Skip 690 -First 340", "-Skip 1030"]) {
+      const result = await policy.handler(makeShellReq(`${diff} | Select-Object ${args}`), invocation);
+      expect(result.kind).toBe(process.platform === "win32" ? "approve-once" : "reject");
+    }
+    for (const cmd of [
+      `${diff} | Select-Object -First 10 | Out-File patch.txt`,
+      `${diff} | Select-Object -Skip 1; git add .`,
+      `${diff} | Select-Object -First $n`,
+      `${show} && git rev-parse HEAD && git add .`,
+      `${show} && git branch new`,
+      `${diff} --output=patch.txt`,
+      `${diff} > patch.txt`,
+    ]) {
+      expect(await policy.handler(makeShellReq(cmd), invocation)).toMatchObject({ kind: "reject" });
+    }
+    expect(await createPermissionPolicy({ workdir }).handler(makeShellReq(diff), invocation)).toMatchObject({ kind: "reject" });
+    expect(await policy.handler(makeShellReq(diff, { hasWriteFileRedirection: true }), invocation)).toMatchObject({ kind: "reject" });
+    const denied = createPermissionPolicy({ workdir, swarmReview: true, denyTools: ["shell(git diff)", "shell(git rev-parse)"] });
+    for (const cmd of [diff, `${show} && git rev-parse HEAD`]) {
+      expect(await denied.handler(makeShellReq(cmd), invocation)).toMatchObject({ kind: "reject" });
+    }
+  });
 });
 
 describe("createPermissionPolicy - write mode and --allow-path isolation", () => {

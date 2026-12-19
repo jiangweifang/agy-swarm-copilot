@@ -92,6 +92,7 @@ export interface CliOptions {
   listModels: boolean;
   listSessions: boolean;
   forgetSession: string;
+  swarmReview: boolean;
   quiet: boolean;
   help: boolean;
 }
@@ -117,6 +118,7 @@ Options:
   --list-models            List available Copilot models and exit
   --list-sessions          List Copilot sessions (filtered by --workdir if passed) and exit
   --forget-session <name>  Delete persisted session for (workdir, name) and exit
+  --swarm-review           Verifier verdict: PASS (0), DEFECTS_FOUND (3), BLOCKED or unclear (4)
   --quiet                  Suppress live progress logs on stderr
   -h, --help               Show this help`);
 }
@@ -140,6 +142,7 @@ export function parseArgs(argv: string[], defaults: DirectorConfig = loadConfig(
     listModels: false,
     listSessions: false,
     forgetSession: "",
+    swarmReview: false,
     quiet: false,
     help: false,
   };
@@ -219,6 +222,9 @@ export function parseArgs(argv: string[], defaults: DirectorConfig = loadConfig(
       case "--forget-session":
         opts.forgetSession = next();
         break;
+      case "--swarm-review":
+        opts.swarmReview = true;
+        break;
       case "--quiet":
         opts.quiet = true;
         break;
@@ -227,7 +233,23 @@ export function parseArgs(argv: string[], defaults: DirectorConfig = loadConfig(
     }
   }
 
+  if (opts.swarmReview) {
+    for (const tool of opts.allowTools) {
+      const command = /^shell\(([^()*]+?)(?::\*)?\)$/.exec(tool.trim())?.[1].trim();
+      if (!command || /^(?:powershell|pwsh|cmd|bash|sh|git)(?:\.exe)?(?:\s|$)/i.test(command)) {
+        throw new Error("--swarm-review forbids write and general shell grants; use only approved test prefixes.");
+      }
+    }
+  }
   return opts;
+}
+
+export function swarmReviewVerdict(text: string): "PASS" | "DEFECTS_FOUND" | "BLOCKED" {
+  const lines = text.trim().split(/\r?\n/);
+  const header = /^(?:#+\s+)?(?:summary\s+)?verdict:\s*/i;
+  if (!header.test(lines[0]) || lines.slice(1).some((line) => header.test(line.trim()))) return "BLOCKED";
+  const value = lines[0].replace(header, "").trim().replace(/^\*\*(\w+)\*\*$/, "$1");
+  return value === "PASS" || value === "DEFECTS_FOUND" ? value : "BLOCKED";
 }
 
 function readPrompt(opts: CliOptions): string {
@@ -298,7 +320,10 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
   const result = await runTurn({
     sessionName: opts.session,
     workdir: opts.workdir,
-    prompt,
+    prompt: opts.swarmReview
+      ? `${prompt}\n\nReview only; do not edit. Start your final response with exactly one line: Verdict: PASS, Verdict: DEFECTS_FOUND, or Verdict: BLOCKED. Use BLOCKED for incomplete checks. Immediately list actionable findings by file, evidence and required fix; keep the report concise.`
+      : prompt,
+    swarmReview: opts.swarmReview,
     model: opts.model,
     effort: opts.effort,
     allowTools: opts.allowTools,
@@ -311,7 +336,12 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
     onProgress: opts.quiet ? undefined : (line) => console.error(line),
   });
 
-  const exitLabel = result.timedOut ? "TIMEOUT" : result.aborted ? "ABORTED" : result.sessionError ? "1" : "0";
+  const verdict = opts.swarmReview && !result.timedOut && !result.aborted && !result.sessionError
+    ? swarmReviewVerdict(result.finalText)
+    : undefined;
+  const exitCode = result.timedOut ? 124 : result.aborted ? 130 : result.sessionError ? 1
+    : verdict === "DEFECTS_FOUND" ? 3 : verdict === "BLOCKED" ? 4 : 0;
+  const exitLabel = result.timedOut ? "TIMEOUT" : result.aborted ? "ABORTED" : String(exitCode);
   console.log(`Session: ${opts.session} (${result.sessionId})`);
   console.log(`Workdir: ${result.workdir}`);
   console.log(`Model: ${result.model}`);
@@ -327,8 +357,8 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
     console.error(`SessionError (${result.sessionError.type}): ${result.sessionError.message}`);
   }
 
-  if (result.timedOut) process.exit(124);
-  if (result.aborted) process.exit(130);
-  if (result.sessionError) process.exit(1);
-  process.exit(0);
+  // Keep the routing decision visible even when the host truncates a long report.
+  if (!opts.swarmReview) process.exit(exitCode);
+  if (verdict) console.log(`SwarmReview: ${verdict}`);
+  process.exitCode = exitCode;
 }

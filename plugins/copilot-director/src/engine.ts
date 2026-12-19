@@ -26,6 +26,7 @@ export interface RunTurnOptions {
   allowTools: string[];
   denyTools: string[];
   allowPaths: string[];
+  swarmReview?: boolean;
   addDirs: string[];
   attachments: string[];
   timeoutMs: number;
@@ -146,6 +147,7 @@ export async function runTurn(options: RunTurnOptions): Promise<RunTurnResult> {
     allowTools: options.allowTools,
     denyTools: options.denyTools,
     allowPaths: options.allowPaths,
+    swarmReview: options.swarmReview,
     onDecision: (decision) => {
       if (!decision.approved) {
         progress(`permission rejected (${decision.kind}): ${truncateOneLine(decision.feedback || decision.summary, 140)}`);

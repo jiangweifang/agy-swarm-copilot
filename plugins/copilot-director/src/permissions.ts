@@ -22,6 +22,7 @@ export interface PermissionPolicyOptions {
   allowTools?: readonly string[];
   denyTools?: readonly string[];
   allowPaths?: readonly string[];
+  swarmReview?: boolean;
   onDecision?: (event: PermissionDecisionEvent) => void;
 }
 
@@ -133,6 +134,18 @@ function isStrictlyReadOnlyGitCommand(commandText: string, hasWriteFileRedirecti
     return false;
   }
   return true;
+}
+
+// Match whole review commands, never arbitrary shell pipelines or chained commands.
+function reviewGitParts(command: string): string[] | undefined {
+  if (command === "git rev-parse HEAD") return [command];
+  const diff = /^(git --no-pager diff [a-f0-9]{4,64}\.\.[a-f0-9]{4,64})(?: \| (Select-Object (?:-Skip \d+(?: -First \d+)?|-First \d+)))?$/.exec(command);
+  const show = /^(git --no-pager show --stat [a-f0-9]{4,64})(?: && (git rev-parse HEAD))?$/.exec(command);
+  const match = diff ?? show;
+  if (!match || (diff?.[2] && process.platform !== "win32")) return undefined;
+  const parts = [match[1], match[1].replace("git --no-pager ", "git ")];
+  if (match[2]) parts.push(match[2]);
+  return parts;
 }
 
 function approve(): PermissionRequestResult {
@@ -302,6 +315,17 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
           }
         }
 
+        if (options.swarmReview && !request.hasWriteFileRedirection) {
+          const parts = reviewGitParts(fullCmd);
+          if (parts) {
+            for (const part of parts) {
+              const denied = findMatchingDeny("shell", part);
+              if (denied) return rejectWithLog("shell", fullCmd, `Review command denied by rule: ${denied}`);
+            }
+            return approveWithLog("shell", fullCmd);
+          }
+        }
+
         if (isStrictlyReadOnlyGitCommand(fullCmd, request.hasWriteFileRedirection)) {
           return approveWithLog("shell", fullCmd);
         }
@@ -310,7 +334,7 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
           return rejectWithLog(
             "shell",
             fullCmd,
-            `Read-only mode: shell command '${fullCmd}' is not permitted (only read-only git status/diff/log/show are allowed).`,
+            `Read-only mode: use standalone git status/diff/log/show without pipes or chaining. Rejected: '${fullCmd}'.`,
           );
         }
 
